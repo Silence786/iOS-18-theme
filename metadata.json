@@ -1,0 +1,6 @@
+{
+  "name": "GlassOS 18",
+  "description": "An iOS 18-inspired Liquid Glass launcher, icon engine, Control Center overlay, live shader wallpapers, and theme studio for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">گلاس او ایس لائیو وال پیپر</string>
+    <string name="live_wallpaper_description">ریئل ٹائم لیکوڈ گلاس میش گریڈینٹ اور پیرا لیکس وال پیپر۔</string>
+    <string name="accessibility_service_label">GlassOS 18 اشارے</string>
+    <string name="accessibility_service_description">عالمی اشاروں (کنٹرول سینٹر، لاک اسکرین، اسکرین شاٹ) کو فعال کرتا ہے۔ پاس ورڈ یا مواد کبھی نہیں پڑھتا۔</string>
+    <string name="notification_listener_label">گلاس او ایس نوٹیفکیشن آئینہ</string>
+    <string name="shortcut_wallpaper_hub">وال پیپر حب</string>
+    <string name="shortcut_settings">سیٹنگز</string>
+    <string name="nav_home">لانچر</string>
+    <string name="nav_wallpapers">وال پیپرز</string>
+    <string name="nav_themes">تھیمز</string>
+    <string name="nav_settings">سیٹنگز</string>
+    <string name="nav_studio">لاک اسٹوڈیو</string>
+    <string name="search_apps_hint">ایپس، حساب یا ویب تلاش کریں…</string>
+    <string name="app_library_title">ایپ لائبریری</string>
+    <string name="onboarding_skip">چھوڑیں</string>
+    <string name="onboarding_next">جاری رکھیں</string>
+    <string name="onboarding_finish">شروع کریں</string>
+    <string name="permission_grant">اجازت دیں</string>
+    <string name="permission_granted">اجازت دی گئی</string>
+</resources>

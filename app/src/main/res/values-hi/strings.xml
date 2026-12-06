@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">ग्लासओएस लाइव वॉलपेपर</string>
+    <string name="live_wallpaper_description">रीयल-टाइम लिक्विड ग्लास मेश ग्रेडिएंट और पैरालैक्स वॉलपेपर।</string>
+    <string name="accessibility_service_label">GlassOS 18 जेस्चर</string>
+    <string name="accessibility_service_description">ग्लोबल जेस्चर (कंट्रोल सेंटर, लॉक स्क्रीन, स्क्रीनशॉट) सक्षम करता है। पासवर्ड या स्क्रीन सामग्री कभी नहीं पढ़ता।</string>
+    <string name="notification_listener_label">ग्लासओएस नोटिफिकेशन मिरर</string>
+    <string name="shortcut_wallpaper_hub">वॉलपेपर हब</string>
+    <string name="shortcut_settings">सेटिंग्स</string>
+    <string name="nav_home">लॉन्चर</string>
+    <string name="nav_wallpapers">वॉलपेपर</string>
+    <string name="nav_themes">थीम्स</string>
+    <string name="nav_settings">सेटिंग्स</string>
+    <string name="nav_studio">लॉक स्टूडियो</string>
+    <string name="search_apps_hint">ऐप्स, गणना या वेब खोजें…</string>
+    <string name="app_library_title">ऐप लाइब्रेरी</string>
+    <string name="onboarding_skip">छोड़ें</string>
+    <string name="onboarding_next">आगे बढ़ें</string>
+    <string name="onboarding_finish">GlassOS 18 शुरू करें</string>
+    <string name="permission_grant">अनुमति दें</string>
+    <string name="permission_granted">अनुमति प्राप्त</string>
+</resources>

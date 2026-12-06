@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">GlassOS Liquid Live</string>
+    <string name="live_wallpaper_description">Gradien mesh kaca cair waktu nyata dan wallpaper paralaks.</string>
+    <string name="accessibility_service_label">Gerakan GlassOS 18</string>
+    <string name="accessibility_service_description">Mengaktifkan gerakan global (Pusat Kontrol, Kunci Layar, Tangkapan Layar). Tidak pernah membaca kata sandi atau konten.</string>
+    <string name="notification_listener_label">Cermin Notifikasi GlassOS</string>
+    <string name="shortcut_wallpaper_hub">Pusat Wallpaper</string>
+    <string name="shortcut_settings">Pengaturan</string>
+    <string name="nav_home">Peluncur</string>
+    <string name="nav_wallpapers">Wallpaper</string>
+    <string name="nav_themes">Tema</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="nav_studio">Studio Kunci</string>
+    <string name="search_apps_hint">Cari aplikasi, hitungan, atau web…</string>
+    <string name="app_library_title">Perpustakaan Aplikasi</string>
+    <string name="onboarding_skip">Lewati</string>
+    <string name="onboarding_next">Lanjutkan</string>
+    <string name="onboarding_finish">Mulai GlassOS 18</string>
+    <string name="permission_grant">Izinkan</string>
+    <string name="permission_granted">Diizinkan</string>
+</resources>

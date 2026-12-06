@@ -1,0 +1,281 @@
+package com.glassos.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.glassos.glass.ThemeSnapshot
+import com.glassos.util.Logger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.glassDataStore: DataStore<Preferences> by preferencesDataStore(name = "glassos_settings_v1")
+
+/**
+ * Future-proofing plugin contract for external widgets or visual effects.
+ */
+interface GlassPlugin {
+    val pluginId: String
+    val displayName: String
+    val version: String
+}
+
+object ThemeBus {
+    private val _events = MutableSharedFlow<ThemeSnapshot>(replay = 1, extraBufferCapacity = 16)
+    val events: SharedFlow<ThemeSnapshot> = _events.asSharedFlow()
+
+    fun publish(snapshot: ThemeSnapshot) {
+        _events.tryEmit(snapshot)
+    }
+}
+
+class SettingsStore(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = false
+    }
+
+    private val KEY_SNAPSHOT = stringPreferencesKey("theme_snapshot_json")
+    private val KEY_SCHEMA_VERSION = intPreferencesKey("schema_version")
+    private val KEY_RECENT_SEARCHES = stringPreferencesKey("recent_searches_csv")
+    private val KEY_ACTIVE_CC_TILES = stringPreferencesKey("active_cc_tiles")
+    private val KEY_HIDDEN_APPS = stringPreferencesKey("hidden_apps_csv")
+    private val KEY_LOCKED_APPS = stringPreferencesKey("locked_apps_csv")
+    private val KEY_NOTES_WIDGET = stringPreferencesKey("notes_widget_text")
+    private val KEY_MARKETPLACE_URL = stringPreferencesKey("theme_marketplace_url")
+
+    private val _snapshot = MutableStateFlow(ThemeSnapshot())
+    val snapshot: StateFlow<ThemeSnapshot> = _snapshot.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private val _hiddenApps = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenApps: StateFlow<Set<String>> = _hiddenApps.asStateFlow()
+
+    private val _lockedApps = MutableStateFlow<Set<String>>(emptySet())
+    val lockedApps: StateFlow<Set<String>> = _lockedApps.asStateFlow()
+
+    private val _notesWidgetText = MutableStateFlow("Tap to jot a quick note…")
+    val notesWidgetText: StateFlow<String> = _notesWidgetText.asStateFlow()
+
+    private val _ccTiles = MutableStateFlow(
+        listOf(
+            "flashlight", "rotation", "dnd", "dark_mode",
+            "battery_saver", "hotspot", "nfc", "location",
+            "camera", "calculator", "timer", "screen_record"
+        )
+    )
+    val ccTiles: StateFlow<List<String>> = _ccTiles.asStateFlow()
+
+    private val _safeModeActive = MutableStateFlow(false)
+    val safeModeActive: StateFlow<Boolean> = _safeModeActive.asStateFlow()
+
+    private val encryptedPrefs: SharedPreferences by lazy {
+        try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                "glassos_encrypted_keys",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (t: Throwable) {
+            Logger.w("SettingsStore", "Falling back to private SharedPreferences for keys", t)
+            context.getSharedPreferences("glassos_keys_fallback", Context.MODE_PRIVATE)
+        }
+    }
+
+    init {
+        scope.launch {
+            context.glassDataStore.data.collect { prefs ->
+                val raw = prefs[KEY_SNAPSHOT]
+                if (!raw.isNullOrBlank()) {
+                    try {
+                        val decoded = json.decodeFromString<ThemeSnapshot>(raw)
+                        _snapshot.value = decoded
+                        ThemeBus.publish(decoded)
+                    } catch (t: Throwable) {
+                        Logger.e("SettingsStore", "Failed decoding snapshot, keeping current", t)
+                    }
+                }
+                prefs[KEY_RECENT_SEARCHES]?.let { csv ->
+                    _recentSearches.value = csv.split("||").filter { it.isNotBlank() }
+                }
+                prefs[KEY_HIDDEN_APPS]?.let { csv ->
+                    _hiddenApps.value = csv.split(",").filter { it.isNotBlank() }.toSet()
+                }
+                prefs[KEY_LOCKED_APPS]?.let { csv ->
+                    _lockedApps.value = csv.split(",").filter { it.isNotBlank() }.toSet()
+                }
+                prefs[KEY_NOTES_WIDGET]?.let { _notesWidgetText.value = it }
+                prefs[KEY_ACTIVE_CC_TILES]?.let { csv ->
+                    val list = csv.split(",").filter { it.isNotBlank() }
+                    if (list.isNotEmpty()) _ccTiles.value = list
+                }
+            }
+        }
+    }
+
+    fun update(transform: (ThemeSnapshot) -> ThemeSnapshot) {
+        val next = transform(_snapshot.value)
+        _snapshot.value = next
+        ThemeBus.publish(next)
+        scope.launch {
+            context.glassDataStore.edit { prefs ->
+                prefs[KEY_SCHEMA_VERSION] = 1
+                prefs[KEY_SNAPSHOT] = json.encodeToString(next)
+            }
+        }
+    }
+
+    fun replaceSnapshot(newSnapshot: ThemeSnapshot) {
+        _snapshot.value = newSnapshot
+        ThemeBus.publish(newSnapshot)
+        scope.launch {
+            context.glassDataStore.edit { prefs ->
+                prefs[KEY_SCHEMA_VERSION] = 1
+                prefs[KEY_SNAPSHOT] = json.encodeToString(newSnapshot)
+            }
+        }
+    }
+
+    fun resetThemeOnly() {
+        val cur = _snapshot.value
+        replaceSnapshot(
+            ThemeSnapshot(
+                onboardingCompleted = cur.onboardingCompleted,
+                appLanguageTag = cur.appLanguageTag
+            )
+        )
+    }
+
+    fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val updated = (listOf(clean) + _recentSearches.value.filterNot { it == clean }).take(12)
+        _recentSearches.value = updated
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_RECENT_SEARCHES] = updated.joinToString("||") }
+        }
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        scope.launch {
+            context.glassDataStore.edit { it.remove(KEY_RECENT_SEARCHES) }
+        }
+    }
+
+    fun toggleHiddenApp(packageName: String) {
+        val next = _hiddenApps.value.toMutableSet().apply {
+            if (!add(packageName)) remove(packageName)
+        }
+        _hiddenApps.value = next
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_HIDDEN_APPS] = next.joinToString(",") }
+        }
+    }
+
+    fun toggleLockedApp(packageName: String) {
+        val next = _lockedApps.value.toMutableSet().apply {
+            if (!add(packageName)) remove(packageName)
+        }
+        _lockedApps.value = next
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_LOCKED_APPS] = next.joinToString(",") }
+        }
+    }
+
+    fun updateNotesWidget(text: String) {
+        _notesWidgetText.value = text
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_NOTES_WIDGET] = text }
+        }
+    }
+
+    fun updateCcTiles(tiles: List<String>) {
+        _ccTiles.value = tiles
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_ACTIVE_CC_TILES] = tiles.joinToString(",") }
+        }
+    }
+
+    fun getApiKey(provider: String): String =
+        encryptedPrefs.getString("api_key_$provider", "") ?: ""
+
+    fun setApiKey(provider: String, key: String) {
+        encryptedPrefs.edit().putString("api_key_$provider", key.trim()).apply()
+    }
+
+    fun getMarketplaceUrl(): String =
+        encryptedPrefs.getString("marketplace_url", "") ?: ""
+
+    fun setMarketplaceUrl(url: String) {
+        encryptedPrefs.edit().putString("marketplace_url", url.trim()).apply()
+    }
+
+    // Launcher crash-loop safe mode protection (3 crashes within 60 seconds)
+    fun recordLauncherStartAndCheckSafeMode(): Boolean {
+        val prefs = context.getSharedPreferences("glassos_crash_guard", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val windowStart = prefs.getLong("window_start", 0L)
+        var count = prefs.getInt("crash_count", 0)
+        if (now - windowStart > 60_000L) {
+            count = 1
+            prefs.edit().putLong("window_start", now).putInt("crash_count", count).apply()
+            _safeModeActive.value = false
+            return false
+        }
+        count++
+        prefs.edit().putInt("crash_count", count).apply()
+        val tripped = count >= 4
+        if (tripped) {
+            _safeModeActive.value = true
+            update { it.copy(reduceTransparency = true, glassPreset = com.glassos.glass.GlassPreset.SOLID) }
+        }
+        return tripped
+    }
+
+    fun markLauncherHealthy() {
+        val prefs = context.getSharedPreferences("glassos_crash_guard", Context.MODE_PRIVATE)
+        prefs.edit().putInt("crash_count", 0).putLong("window_start", 0L).apply()
+        _safeModeActive.value = false
+    }
+
+    suspend fun getCustomFeedUrl(): String {
+        return context.glassDataStore.data.map { it[KEY_MARKETPLACE_URL] ?: "" }.first()
+    }
+
+    fun encodeSnapshotJson(snap: ThemeSnapshot): String = json.encodeToString(snap)
+
+    fun decodeSnapshotJson(raw: String): ThemeSnapshot? = try {
+        json.decodeFromString<ThemeSnapshot>(raw)
+    } catch (_: Throwable) {
+        null
+    }
+}

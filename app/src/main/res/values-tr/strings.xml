@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">GlassOS Sıvı Cam Canlı</string>
+    <string name="live_wallpaper_description">Gerçek zamanlı sıvı cam gradyanları ve paralaks duvar kağıdı.</string>
+    <string name="accessibility_service_label">GlassOS 18 Hareketleri</string>
+    <string name="accessibility_service_description">Genel hareketleri etkinleştirir (Denetim Merkezi, Ekran Kilidi, Ekran Görüntüsü). Şifreleri veya içeriği asla okumaz.</string>
+    <string name="notification_listener_label">GlassOS Bildirim Yansıtıcı</string>
+    <string name="shortcut_wallpaper_hub">Duvar Kağıdı Merkezi</string>
+    <string name="shortcut_settings">Ayarlar</string>
+    <string name="nav_home">Başlatıcı</string>
+    <string name="nav_wallpapers">Duvar Kağıtları</string>
+    <string name="nav_themes">Temalar</string>
+    <string name="nav_settings">Ayarlar</string>
+    <string name="nav_studio">Kilit Stüdyosu</string>
+    <string name="search_apps_hint">Uygulama, hesap veya web ara…</string>
+    <string name="app_library_title">Uygulama Arşivi</string>
+    <string name="onboarding_skip">Atla</string>
+    <string name="onboarding_next">Devam Et</string>
+    <string name="onboarding_finish">GlassOS 18 Başlat</string>
+    <string name="permission_grant">İzin Ver</string>
+    <string name="permission_granted">Verildi</string>
+</resources>

@@ -1,0 +1,81 @@
+package com.glassos.launcher
+
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
+
+@Composable
+fun GestureDetectorHost(
+    modifier: Modifier = Modifier,
+    onSwipeDownLeft: () -> Unit,
+    onSwipeDownRight: () -> Unit,
+    onSwipeDownCenter: () -> Unit,
+    onSwipeUp: () -> Unit,
+    onDoubleTapEmpty: () -> Unit,
+    onPinchIn: () -> Unit,
+    onLongPressEmpty: () -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    var accumDy by remember { mutableFloatStateOf(0f) }
+    var accumDx by remember { mutableFloatStateOf(0f) }
+    var startX by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { onDoubleTapEmpty() },
+                    onLongPress = { onLongPressEmpty() }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    if (zoom < 0.85f) {
+                        onPinchIn()
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        accumDy = 0f
+                        accumDx = 0f
+                        startX = offset.x
+                    },
+                    onDrag = { change, dragAmount ->
+                        accumDx += dragAmount.x
+                        accumDy += dragAmount.y
+                        if (abs(accumDy) > 85f && abs(accumDy) > abs(accumDx) * 1.3f) {
+                            change.consume()
+                        }
+                    },
+                    onDragEnd = {
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        if (accumDy > 110f && abs(accumDy) > abs(accumDx)) {
+                            val relX = startX / w
+                            when {
+                                relX > 0.68f -> onSwipeDownRight()
+                                relX < 0.32f -> onSwipeDownLeft()
+                                else -> onSwipeDownCenter()
+                            }
+                        } else if (accumDy < -120f && abs(accumDy) > abs(accumDx)) {
+                            onSwipeUp()
+                        }
+                    }
+                )
+            },
+        content = content
+    )
+}

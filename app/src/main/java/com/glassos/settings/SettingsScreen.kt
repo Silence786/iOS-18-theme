@@ -1,0 +1,907 @@
+package com.glassos.settings
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.glassos.access.GlassAccessibilityService
+import com.glassos.glass.GlassRadii
+import com.glassos.glass.GlassSystemColors
+import com.glassos.glass.GlassTintLevel
+import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.ThemeSnapshot
+import com.glassos.glass.liquidGlass
+import com.glassos.util.Haptics
+import com.glassos.util.Perf
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    initialCategory: SettingsCategory? = null
+) {
+    val context = LocalContext.current
+    val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
+    val permState by viewModel.permissionState.collectAsStateWithLifecycle()
+    val themes by viewModel.themes.collectAsStateWithLifecycle()
+    val textStyles = LocalGlassTextStyles.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showAltIconDialog by remember { mutableStateOf(false) }
+    var showApiKeysDialog by remember { mutableStateOf(false) }
+    var showResetAllDialog by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var showOemGuide by remember { mutableStateOf(false) }
+    var showDevMenu by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var newThemeName by remember { mutableStateOf("") }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.permissionManager.refresh()
+        onPauseOrDispose { }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = viewModel.importThemeUri(uri)
+                Toast.makeText(
+                    context,
+                    if (res.isSuccess) "Imported theme: ${res.getOrNull()?.name}" else "Import failed",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val filteredItems = remember(searchQuery, selectedCategory) {
+        when {
+            searchQuery.isNotBlank() -> SettingsSchema.allItems.filter {
+                it.title.contains(searchQuery, ignoreCase = true) ||
+                    it.subtitle.contains(searchQuery, ignoreCase = true) ||
+                    it.keywords.contains(searchQuery, ignoreCase = true)
+            }
+            selectedCategory != null -> SettingsSchema.allItems.filter { it.category == selectedCategory }
+            else -> emptyList()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectedCategory != null && searchQuery.isBlank()) {
+                IconButton(onClick = { selectedCategory = null }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+            }
+            Text(
+                text = selectedCategory?.title ?: "Settings",
+                color = Color.White,
+                style = textStyles.largeTitle,
+                modifier = Modifier.weight(1f)
+            )
+            if (viewModel.glassEngine.isCompatibilityMode()) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x55FF9F0A))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Compatibility Mode", color = Color.White, style = textStyles.caption2)
+                }
+            }
+        }
+
+        // Search Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text("Search all settings…", color = Color.White.copy(alpha = 0.55f), style = textStyles.subhead)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = textStyles.subhead.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_search_input")
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (selectedCategory == null && searchQuery.isBlank()) {
+            // Root Settings List with Persistent Permission Health Card
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                item {
+                    PermissionHealthCard(
+                        grantedCount = permState.grantedCount,
+                        total = 5,
+                        onClick = { selectedCategory = SettingsCategory.PERMISSIONS }
+                    )
+                }
+
+                items(SettingsCategory.entries, key = { it.name }) { cat ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
+                            .clickable { selectedCategory = cat }
+                            .testTag("settings_cat_${cat.name.lowercase()}")
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color(cat.iconHex)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(cat.title.take(1), color = Color.White, style = textStyles.headline)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cat.title, color = Color.White, style = textStyles.headline)
+                            Text(cat.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
+                    }
+                }
+                item { Spacer(Modifier.height(90.dp)) }
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // Live Mini Preview Pane for Appearance / Icons
+                if (selectedCategory == SettingsCategory.APPEARANCE || selectedCategory == SettingsCategory.ICONS) {
+                    item { LiveGlassPreviewPane(snapshot = snapshot) }
+                }
+
+                // Special Category Panels
+                if (selectedCategory == SettingsCategory.PERMISSIONS) {
+                    item {
+                        PermissionsDetailPanel(
+                            viewModel = viewModel,
+                            onShowOemGuide = { showOemGuide = true }
+                        )
+                    }
+                }
+
+                if (selectedCategory == SettingsCategory.THEMES) {
+                    item {
+                        ThemesManagementPanel(
+                            themes = themes,
+                            newThemeName = newThemeName,
+                            onNameChange = { newThemeName = it },
+                            onSaveTheme = {
+                                viewModel.saveCurrentAsTheme(newThemeName)
+                                newThemeName = ""
+                            },
+                            onApplyTheme = viewModel::applyTheme,
+                            onDeleteTheme = viewModel::deleteCustomTheme,
+                            onExportTheme = {
+                                scope.launch {
+                                    val shareIntent = viewModel.exportThemeFile(newThemeName.ifBlank { "glassos_theme" })
+                                    context.startActivity(Intent.createChooser(shareIntent, "Export .glasstheme"))
+                                }
+                            },
+                            onImportTheme = { importLauncher.launch(arrayOf("*/*")) },
+                            onShowQr = { showQrDialog = true }
+                        )
+                    }
+                }
+
+                if (selectedCategory == SettingsCategory.ABOUT) {
+                    item {
+                        AboutAndPrivacyPanel(
+                            onVersionTap = {
+                                versionTapCount++
+                                if (versionTapCount >= 7) {
+                                    showDevMenu = true
+                                    versionTapCount = 0
+                                }
+                            }
+                        )
+                    }
+                }
+
+                items(filteredItems, key = { it.key }) { item ->
+                    SettingRowRenderer(
+                        item = item,
+                        snapshot = snapshot,
+                        onUpdate = { transform ->
+                            Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                            viewModel.applySettingUpdate(transform)
+                        },
+                        onAction = { actionId ->
+                            when (actionId) {
+                                "switch_alt_icon" -> showAltIconDialog = true
+                                "manage_api_keys" -> showApiKeysDialog = true
+                                "clear_icon_cache" -> {
+                                    viewModel.clearIconCache()
+                                    Toast.makeText(context, "Icon cache regenerated", Toast.LENGTH_SHORT).show()
+                                }
+                                "pin_shortcuts" -> {
+                                    viewModel.shortcutPinner.pinGlassSettingsShortcut()
+                                    viewModel.shortcutPinner.pinWallpaperHubShortcut()
+                                    Toast.makeText(context, "Shortcut pin requested", Toast.LENGTH_SHORT).show()
+                                }
+                                "export_theme" -> {
+                                    scope.launch {
+                                        val intent = viewModel.exportThemeFile("my_glassos_theme")
+                                        context.startActivity(Intent.createChooser(intent, "Export .glasstheme"))
+                                    }
+                                }
+                                "import_theme" -> importLauncher.launch(arrayOf("*/*"))
+                                "reset_theme" -> {
+                                    viewModel.resetTheme()
+                                    Toast.makeText(context, "Appearance reset", Toast.LENGTH_SHORT).show()
+                                }
+                                "reset_all" -> showResetAllDialog = true
+                            }
+                        }
+                    )
+                }
+
+                item { Spacer(Modifier.height(90.dp)) }
+            }
+        }
+    }
+
+    if (showAltIconDialog) {
+        AlternateAppIconDialog(
+            currentAlias = snapshot.activeAppIconAlias,
+            onSelect = { alias ->
+                val ok = viewModel.switchAlternateIcon(alias)
+                Toast.makeText(
+                    context,
+                    if (ok) "App icon updated to $alias" else "Wait 2s before switching again",
+                    Toast.LENGTH_SHORT
+                ).show()
+                showAltIconDialog = false
+            },
+            onDismiss = { showAltIconDialog = false }
+        )
+    }
+
+    if (showApiKeysDialog) {
+        ApiKeysDialog(
+            viewModel = viewModel,
+            onDismiss = { showApiKeysDialog = false }
+        )
+    }
+
+    if (showResetAllDialog) {
+        var typed by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showResetAllDialog = false },
+            title = { Text("Reset Everything") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Type RESET to clear all home pages, folders, widgets, and appearance settings.")
+                    OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("Type RESET") })
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (typed.trim().equals("RESET", ignoreCase = true)) {
+                            viewModel.resetEverything()
+                            showResetAllDialog = false
+                            Toast.makeText(context, "All settings reset", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) { Text("Confirm Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAllDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showQrDialog) {
+        val code = remember { viewModel.themeExporter.encodeCompactShareCode() }
+        val matrix = remember(code) { viewModel.themeExporter.buildShareMatrix(code) }
+        AlertDialog(
+            onDismissRequest = { showQrDialog = false },
+            title = { Text("Share Theme Matrix") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Canvas(modifier = Modifier.size(180.dp).background(Color.White).padding(8.dp)) {
+                        val cell = size.width / matrix.size
+                        for (y in matrix.indices) {
+                            for (x in matrix[y].indices) {
+                                if (matrix[y][x]) {
+                                    drawRect(Color.Black, topLeft = Offset(x * cell, y * cell), size = Size(cell, cell))
+                                }
+                            }
+                        }
+                    }
+                    Text(code.take(44) + "…", style = textStyles.caption2)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
+    if (showOemGuide) {
+        AlertDialog(
+            onDismissRequest = { showOemGuide = false },
+            title = { Text("OEM Battery & Autostart Guide") },
+            text = {
+                Text(
+                    "On Xiaomi, Oppo, Vivo, Realme, and Samsung devices:\n" +
+                        "1. Open App Info > Battery > Set to Unrestricted.\n" +
+                        "2. Enable Autostart / Background Activity.\n" +
+                        "3. Lock GlassOS 18 in the Recents switcher so the Accessibility Service stays active."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showOemGuide = false }) { Text("Got it") }
+            }
+        )
+    }
+
+    if (showDevMenu) {
+        val fps by Perf.fps.collectAsStateWithLifecycle()
+        val avgMs by Perf.avgFrameMs.collectAsStateWithLifecycle()
+        AlertDialog(
+            onDismissRequest = { showDevMenu = false },
+            title = { Text("Developer Menu") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current FPS: $fps · Avg Frame: ${"%.2f".format(avgMs)} ms")
+                    Text("AGSL RuntimeShader Supported: ${viewModel.glassEngine.supportsAgsl()}")
+                    Text("Compatibility Mode (< API 31): ${viewModel.glassEngine.isCompatibilityMode()}")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show FPS Overlay", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = snapshot.showFpsOverlay,
+                            onCheckedChange = { checked ->
+                                viewModel.applySettingUpdate { s -> s.copy(showFpsOverlay = checked) }
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDevMenu = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LiveGlassPreviewPane(snapshot: ThemeSnapshot) {
+    val textStyles = LocalGlassTextStyles.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(126.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0A1432), snapshot.effectiveAccentColor(), Color(0xFFBF5AF2))
+                )
+            )
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Live Liquid Glass Preview", color = Color.White, style = textStyles.headline)
+                Text(
+                    "Preset: ${snapshot.glassPreset.label} · Blur ${snapshot.blurRadiusDp.toInt()}dp",
+                    color = Color.White.copy(alpha = 0.78f),
+                    style = textStyles.caption1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .liquidGlass(
+                        cornerRadius = 14.dp,
+                        tintLevel = GlassTintLevel.THICK,
+                        accentTint = snapshot.effectiveAccentColor()
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("18", color = Color.White, style = textStyles.title3)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionHealthCard(grantedCount: Int, total: Int, onClick: () -> Unit) {
+    val textStyles = LocalGlassTextStyles.current
+    val (color, statusIcon) = when {
+        grantedCount == total -> Color(0xFF30D158) to Icons.Rounded.CheckCircle
+        grantedCount >= 2 -> Color(0xFFFF9F0A) to Icons.Rounded.Warning
+        else -> Color(0xFFFF453A) to Icons.Rounded.Error
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(statusIcon, contentDescription = null, tint = color, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Permission Health ($grantedCount/$total)", color = Color.White, style = textStyles.headline)
+            Text("Tap to grant Default Launcher, Overlay & Accessibility", color = Color.White.copy(alpha = 0.7f), style = textStyles.caption1)
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White)
+    }
+}
+
+@Composable
+private fun PermissionsDetailPanel(
+    viewModel: SettingsViewModel,
+    onShowOemGuide: () -> Unit
+) {
+    val context = LocalContext.current
+    val perm by viewModel.permissionState.collectAsStateWithLifecycle()
+    val textStyles = LocalGlassTextStyles.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("System Permissions", color = Color.White, style = textStyles.title3)
+        PermItemRow("Default Home Launcher", perm.isDefaultLauncher) {
+            runCatching { context.startActivity(viewModel.permissionManager.buildDefaultLauncherIntent()) }
+        }
+        PermItemRow("Overlay (Control Center)", perm.hasOverlayPermission) {
+            context.startActivity(viewModel.permissionManager.buildOverlayPermissionIntent())
+        }
+        PermItemRow("Accessibility Service", perm.isAccessibilityEnabled) {
+            context.startActivity(viewModel.permissionManager.buildAccessibilityIntent())
+        }
+        PermItemRow("Notification Listener Mirror", perm.hasNotificationListener) {
+            context.startActivity(viewModel.permissionManager.buildNotificationListenerIntent())
+        }
+
+        Button(onClick = onShowOemGuide, modifier = Modifier.fillMaxWidth()) {
+            Text("OEM Battery / Autostart Guide")
+        }
+
+        Text("Test Accessibility Global Actions", color = Color.White, style = textStyles.headline)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { GlassAccessibilityService.triggerRecents() }, modifier = Modifier.weight(1f)) {
+                Text("Recents")
+            }
+            Button(onClick = { GlassAccessibilityService.triggerScreenshot() }, modifier = Modifier.weight(1f)) {
+                Text("Screenshot")
+            }
+            Button(onClick = { GlassAccessibilityService.triggerLockScreen() }, modifier = Modifier.weight(1f)) {
+                Text("Lock")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermItemRow(title: String, granted: Boolean, onFix: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Color.White)
+        if (granted) {
+            Text("Active", color = Color(0xFF30D158))
+        } else {
+            TextButton(onClick = onFix) { Text("Fix") }
+        }
+    }
+}
+
+@Composable
+private fun ThemesManagementPanel(
+    themes: List<com.glassos.theme.GlassThemeItem>,
+    newThemeName: String,
+    onNameChange: (String) -> Unit,
+    onSaveTheme: () -> Unit,
+    onApplyTheme: (com.glassos.theme.GlassThemeItem) -> Unit,
+    onDeleteTheme: (String) -> Unit,
+    onExportTheme: () -> Unit,
+    onImportTheme: () -> Unit,
+    onShowQr: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Save & Share Themes", color = Color.White, style = textStyles.title3)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = newThemeName,
+                onValueChange = onNameChange,
+                placeholder = { Text("Theme name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(onClick = onSaveTheme) { Text("Save") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onExportTheme, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Export")
+            }
+            Button(onClick = onImportTheme, modifier = Modifier.weight(1f)) {
+                Text("Import")
+            }
+            IconButton(onClick = onShowQr) {
+                Icon(Icons.Rounded.QrCode2, contentDescription = "QR Share", tint = Color.White)
+            }
+        }
+
+        Text("12 Built-In & Custom Presets", color = Color.White, style = textStyles.headline)
+        themes.forEach { t ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
+                    .clickable { onApplyTheme(t) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    t.previewColors.take(3).forEach { hex ->
+                        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(Color(hex)))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(t.name, color = Color.White, style = textStyles.body, modifier = Modifier.weight(1f))
+                if (!t.builtIn) {
+                    IconButton(onClick = { onDeleteTheme(t.id) }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete theme", tint = Color(0xFFFF453A))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutAndPrivacyPanel(onVersionTap: () -> Unit) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            "GlassOS 18 · Version 1.0.0",
+            color = Color.White,
+            style = textStyles.title3,
+            modifier = Modifier.clickable(onClick = onVersionTap)
+        )
+        Text("Tap version 7 times to open the hidden Developer FPS menu.", color = Color.White.copy(alpha = 0.6f), style = textStyles.caption1)
+        Text(
+            "Privacy Guarantee:\n• Zero analytics, zero ads, zero tracking.\n• All launcher layouts, themes, and API keys stay 100% on-device.\n• The Accessibility Service never reads passwords, text, or screen content.",
+            color = Color.White.copy(alpha = 0.85f),
+            style = textStyles.footnote
+        )
+    }
+}
+
+@Composable
+private fun SettingRowRenderer(
+    item: SettingItem,
+    snapshot: ThemeSnapshot,
+    onUpdate: ((ThemeSnapshot) -> ThemeSnapshot) -> Unit,
+    onAction: (String) -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
+            .padding(14.dp)
+    ) {
+        when (item) {
+            is SettingItem.Toggle -> {
+                val checked = item.getter(snapshot)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(item.title, color = Color.White, style = textStyles.headline)
+                        if (item.subtitle.isNotBlank()) {
+                            Text(item.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
+                        }
+                    }
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = { v -> onUpdate { item.setter(it, v) } }
+                    )
+                }
+            }
+
+            is SettingItem.Slider -> {
+                val cur = item.getter(snapshot)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(item.title, color = Color.White, style = textStyles.headline)
+                    Text("${"%.2f".format(cur).trimEnd('0').trimEnd('.')}${item.unit}", color = snapshot.effectiveAccentColor(), style = textStyles.subhead)
+                }
+                if (item.subtitle.isNotBlank()) {
+                    Text(item.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
+                }
+                Slider(
+                    value = cur.coerceIn(item.min, item.max),
+                    onValueChange = { v ->
+                        val snapped = if (item.step > 0f) {
+                            kotlin.math.round(v / item.step) * item.step
+                        } else v
+                        onUpdate { item.setter(it, snapped) }
+                    },
+                    valueRange = item.min..item.max
+                )
+            }
+
+            is SettingItem.Choice -> {
+                val cur = item.getter(snapshot)
+                Text(item.title, color = Color.White, style = textStyles.headline)
+                if (item.subtitle.isNotBlank()) {
+                    Text(item.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item.options.forEach { (value, label) ->
+                        val active = cur == value
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (active) snapshot.effectiveAccentColor()
+                                    else Color.White.copy(alpha = 0.14f)
+                                )
+                                .clickable { onUpdate { item.setter(it, value) } }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(label, color = Color.White, style = textStyles.caption1)
+                        }
+                    }
+                }
+            }
+
+            is SettingItem.ColorPicker -> {
+                val cur = item.getter(snapshot)
+                Text(item.title, color = Color.White, style = textStyles.headline)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassSystemColors.AccentPresets.forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .clickable { onUpdate { item.setter(it, hex) } },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (cur == hex) {
+                                Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(Color.Black))
+                            }
+                        }
+                    }
+                }
+            }
+
+            is SettingItem.Action -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAction(item.actionId) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(item.title, color = Color.White, style = textStyles.headline)
+                        if (item.subtitle.isNotBlank()) {
+                            Text(item.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
+                        }
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlternateAppIconDialog(
+    currentAlias: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        "default" to "Liquid Orb (Default)",
+        "clear" to "Clear Glass",
+        "dark" to "Dark Glass",
+        "tinted" to "Tinted Glass",
+        "rainbow" to "Rainbow Glass",
+        "mono" to "Monochrome"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Switch GlassOS App Icon") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Android may take a second to refresh the icon on your launcher.")
+                options.forEach { (key, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(key) }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(label)
+                        if (currentAlias == key) Text("Active", color = Color(0xFF0A84FF))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ApiKeysDialog(
+    viewModel: SettingsViewModel,
+    onDismiss: () -> Unit
+) {
+    var unsplash by remember { mutableStateOf(viewModel.settingsStore.getApiKey("unsplash")) }
+    var pexels by remember { mutableStateOf(viewModel.settingsStore.getApiKey("pexels")) }
+    var pixabay by remember { mutableStateOf(viewModel.settingsStore.getApiKey("pixabay")) }
+    var customUrl by remember { mutableStateOf(viewModel.settingsStore.getApiKey("custom_feed_url")) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Optional Wallpaper API Keys") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Stored locally using EncryptedSharedPreferences. Never exported.")
+                OutlinedTextField(value = unsplash, onValueChange = { unsplash = it }, label = { Text("Unsplash Access Key") }, singleLine = true)
+                OutlinedTextField(value = pexels, onValueChange = { pexels = it }, label = { Text("Pexels API Key") }, singleLine = true)
+                OutlinedTextField(value = pixabay, onValueChange = { pixabay = it }, label = { Text("Pixabay API Key") }, singleLine = true)
+                OutlinedTextField(value = customUrl, onValueChange = { customUrl = it }, label = { Text("Custom JSON Feed URL") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                viewModel.settingsStore.setApiKey("unsplash", unsplash)
+                viewModel.settingsStore.setApiKey("pexels", pexels)
+                viewModel.settingsStore.setApiKey("pixabay", pixabay)
+                viewModel.settingsStore.setApiKey("custom_feed_url", customUrl)
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="open_wallpaper_hub"
+        android:shortcutLongLabel="@string/shortcut_wallpaper_hub"
+        android:shortcutShortLabel="@string/shortcut_wallpaper_hub">
+        <intent
+            android:action="com.glassos.action.OPEN_WALLPAPERS"
+            android:targetClass="com.glassos.MainActivity"
+            android:targetPackage="com.aistudio.glassos.kxmrqz" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="open_settings"
+        android:shortcutLongLabel="@string/shortcut_settings"
+        android:shortcutShortLabel="@string/shortcut_settings">
+        <intent
+            android:action="com.glassos.action.OPEN_SETTINGS"
+            android:targetClass="com.glassos.MainActivity"
+            android:targetPackage="com.aistudio.glassos.kxmrqz" />
+    </shortcut>
+</shortcuts>

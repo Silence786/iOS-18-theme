@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">Fondo Vivo Liquid Glass</string>
+    <string name="live_wallpaper_description">Fondos de malla de cristal líquido en tiempo real y paralaje.</string>
+    <string name="accessibility_service_label">Gestos de GlassOS 18</string>
+    <string name="accessibility_service_description">Habilita gestos globales (Centro de Control, Bloquear pantalla, Captura). Nunca lee contraseñas ni contenido.</string>
+    <string name="notification_listener_label">Espejo de notificaciones GlassOS</string>
+    <string name="shortcut_wallpaper_hub">Centro de Fondos</string>
+    <string name="shortcut_settings">Ajustes</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_wallpapers">Fondos</string>
+    <string name="nav_themes">Temas</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="nav_studio">Estudio Bloqueo</string>
+    <string name="search_apps_hint">Buscar apps, cálculos o web…</string>
+    <string name="app_library_title">Biblioteca de Apps</string>
+    <string name="onboarding_skip">Omitir</string>
+    <string name="onboarding_next">Continuar</string>
+    <string name="onboarding_finish">Iniciar GlassOS 18</string>
+    <string name="permission_grant">Conceder</string>
+    <string name="permission_granted">Concedido</string>
+</resources>

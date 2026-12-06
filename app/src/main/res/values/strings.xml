@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">GlassOS 18</string>
+    <string name="live_wallpaper_name">GlassOS Liquid Live</string>
+    <string name="live_wallpaper_description">Real-time iOS 18 liquid glass mesh gradients, aurora, and gyroscope parallax wallpaper.</string>
+    <string name="accessibility_service_label">GlassOS 18 Gestures</string>
+    <string name="accessibility_service_description">Enables global gestures (Control Center, Lock Screen, Recents, Screenshot) and per-app adaptive glass themes. Never reads passwords, text, or window contents.</string>
+    <string name="notification_listener_label">GlassOS Notification Mirror</string>
+    <string name="shortcut_wallpaper_hub">Wallpaper Hub</string>
+    <string name="shortcut_settings">GlassOS Settings</string>
+    <string name="overlay_channel_name">GlassOS Overlay Service</string>
+    <string name="overlay_notification_title">GlassOS Control Center Active</string>
+    <string name="overlay_notification_text">Swipe from top-right for Control Center</string>
+    <string name="nav_home">Launcher</string>
+    <string name="nav_wallpapers">Wallpapers</string>
+    <string name="nav_themes">Themes</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_studio">Lock Studio</string>
+    <string name="search_apps_hint">Search apps, calculations, or web…</string>
+    <string name="app_library_title">App Library</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Continue</string>
+    <string name="onboarding_finish">Launch GlassOS 18</string>
+    <string name="permission_grant">Grant</string>
+    <string name="permission_granted">Granted</string>
+</resources>
