@@ -28,19 +28,25 @@ fun GestureDetectorHost(
     onLongPressEmpty: () -> Unit,
     onVerticalDragDelta: (Float) -> Unit = {},
     onVerticalDragEnd: () -> Unit = {},
+    isTouchBlockedByChild: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit
 ) {
     var accumDy by remember { mutableFloatStateOf(0f) }
     var accumDx by remember { mutableFloatStateOf(0f) }
     var startX by remember { mutableFloatStateOf(0f) }
+    var dragStartedOnChild by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onDoubleTap = { onDoubleTapEmpty() },
-                    onLongPress = { onLongPressEmpty() }
+                    onDoubleTap = {
+                        if (!isTouchBlockedByChild()) onDoubleTapEmpty()
+                    },
+                    onLongPress = {
+                        if (!isTouchBlockedByChild()) onLongPressEmpty()
+                    }
                 )
             }
             .pointerInput(Unit) {
@@ -51,7 +57,7 @@ fun GestureDetectorHost(
                         val event = awaitPointerEvent()
                         val pressedCount = event.changes.count { it.pressed }
                         if (pressedCount == 0) break
-                        if (pressedCount >= 2 && !triggered) {
+                        if (pressedCount >= 2 && !triggered && !isTouchBlockedByChild()) {
                             val zoomChange = event.calculateZoom()
                             cumulativeZoom *= zoomChange
                             if (cumulativeZoom < 0.85f) {
@@ -69,8 +75,13 @@ fun GestureDetectorHost(
                         accumDy = 0f
                         accumDx = 0f
                         startX = offset.x
+                        dragStartedOnChild = if (isTouchBlockedByChild()) 1f else 0f
                     },
                     onDrag = { change, dragAmount ->
+                        if (isTouchBlockedByChild() || dragStartedOnChild > 0.5f) {
+                            dragStartedOnChild = 1f
+                            return@detectDragGestures
+                        }
                         accumDx += dragAmount.x
                         accumDy += dragAmount.y
                         if (abs(accumDy) > 28f && abs(accumDy) > abs(accumDx) * 1.15f) {
@@ -85,6 +96,7 @@ fun GestureDetectorHost(
                     },
                     onDragEnd = {
                         onVerticalDragEnd()
+                        if (dragStartedOnChild > 0.5f || isTouchBlockedByChild()) return@detectDragGestures
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         if (accumDy > 110f && abs(accumDy) > abs(accumDx)) {
                             val relX = startX / w

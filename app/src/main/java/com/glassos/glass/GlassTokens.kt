@@ -323,7 +323,7 @@ data class ThemeSnapshot(
 
     // Home Screen
     val gridColumns: Int = 4,
-    val gridRows: Int = 5,
+    val gridRows: Int = 6,
     val iconSizeScale: Float = 1.10f,
     val showIconLabels: Boolean = true,
     val iconLabelSizeSp: Float = 12f,

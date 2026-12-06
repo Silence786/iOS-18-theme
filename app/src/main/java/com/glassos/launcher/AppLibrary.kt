@@ -1,9 +1,12 @@
 package com.glassos.launcher
 
 import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -63,14 +67,17 @@ import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppLibraryScreen(
     installedApps: List<InstalledApp>,
     hiddenPackages: Set<String>,
     lockedPackages: Set<String>,
     iconBitmaps: Map<String, Bitmap>,
-    onLaunchApp: (InstalledApp) -> Unit
+    onLaunchApp: (InstalledApp) -> Unit,
+    onAddToHome: ((InstalledApp) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     val view = LocalView.current
@@ -212,10 +219,19 @@ fun AppLibraryScreen(
                                                     modifier = Modifier
                                                         .size(58.dp)
                                                         .glassPressScale()
-                                                        .clickable {
-                                                            Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
-                                                            onLaunchApp(app)
-                                                        },
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                                                onLaunchApp(app)
+                                                            },
+                                                            onLongClick = {
+                                                                if (onAddToHome != null) {
+                                                                    Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
+                                                                    onAddToHome(app)
+                                                                    Toast.makeText(context, "Added ${app.label} to Home Screen", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
+                                                        ),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     if (imgBmp != null) {
@@ -269,10 +285,19 @@ fun AppLibraryScreen(
                                 .fillMaxWidth()
                                 .glassPressScale(0.96f)
                                 .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
-                                .clickable {
-                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
-                                    onLaunchApp(app)
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                        onLaunchApp(app)
+                                    },
+                                    onLongClick = {
+                                        if (onAddToHome != null) {
+                                            Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
+                                            onAddToHome(app)
+                                            Toast.makeText(context, "Added ${app.label} to Home Screen", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

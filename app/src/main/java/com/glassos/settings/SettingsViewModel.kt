@@ -64,6 +64,26 @@ class SettingsViewModel(
         iconEngine.clearCache()
     }
 
+    fun applyGridPreset(cols: Int, rows: Int) {
+        val safeCols = cols.coerceIn(3, 6)
+        val safeRows = rows.coerceIn(4, 8)
+        settingsStore.update { it.copy(gridColumns = safeCols, gridRows = safeRows) }
+        viewModelScope.launch {
+            com.glassos.launcher.GridLayoutEngine.reflowAllPages(homeDao, safeCols, safeRows)
+        }
+    }
+
+    fun reflowHomePages() {
+        val snap = settingsStore.snapshot.value
+        viewModelScope.launch {
+            com.glassos.launcher.GridLayoutEngine.reflowAllPages(
+                homeDao,
+                snap.gridColumns,
+                snap.gridRows
+            )
+        }
+    }
+
     fun saveCurrentAsTheme(name: String) {
         viewModelScope.launch {
             themeRepository.saveCurrentTheme(name)

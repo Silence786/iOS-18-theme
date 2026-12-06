@@ -1,11 +1,13 @@
 package com.glassos
 
 import androidx.compose.ui.graphics.Color
+import com.glassos.data.HomeItemEntity
 import com.glassos.glass.GlassFallback
 import com.glassos.glass.GlassPreset
 import com.glassos.glass.IconShape
 import com.glassos.glass.IconStyle
 import com.glassos.glass.ThemeSnapshot
+import com.glassos.launcher.GridLayoutEngine
 import com.glassos.launcher.evaluateQuickMathOrUnit
 import com.glassos.theme.ThemePackage
 import com.glassos.wallpaper.WallpaperNetwork
@@ -140,5 +142,46 @@ class GlassOsUnitTest {
 
         assertNotEquals(keyBase, keyTinted)
         assertNotEquals(keyBase, keyOtherAccent)
+    }
+
+    @Test
+    fun gridLayoutPreservesBottomRowPlacementWhenMiddleRowsEmpty() {
+        val items = listOf(
+            HomeItemEntity(id = 1, type = "WIDGET", pageIndex = 0, cellX = 0, cellY = 0, spanX = 2, spanY = 2),
+            HomeItemEntity(id = 2, type = "WIDGET", pageIndex = 0, cellX = 2, cellY = 0, spanX = 2, spanY = 2),
+            HomeItemEntity(id = 3, type = "APP", packageName = "com.test.top", pageIndex = 0, cellX = 0, cellY = 2),
+            HomeItemEntity(id = 4, type = "APP", packageName = "com.test.bottom", pageIndex = 0, cellX = 3, cellY = 7)
+        )
+
+        val placed = GridLayoutEngine.resolvePageLayout(items, cols = 4, rows = 8)
+        val bottomPlaced = placed.first { it.item.id == 4L }
+        assertEquals(3, bottomPlaced.cellX)
+        assertEquals(7, bottomPlaced.cellY)
+
+        val nextFree = GridLayoutEngine.findFirstFreeSlot(items, cols = 4, rows = 8)
+        assertEquals(1 to 2, nextFree)
+    }
+
+    @Test
+    fun gridLayoutResolvesFolderExpansionWithoutOverlap() {
+        val items = listOf(
+            HomeItemEntity(id = 10, type = "FOLDER", pageIndex = 0, cellX = 0, cellY = 2, spanX = 2, spanY = 2),
+            HomeItemEntity(id = 11, type = "APP", packageName = "com.test.a", pageIndex = 0, cellX = 1, cellY = 2),
+            HomeItemEntity(id = 12, type = "APP", packageName = "com.test.b", pageIndex = 0, cellX = 0, cellY = 3)
+        )
+
+        val placed = GridLayoutEngine.resolvePageLayout(items, cols = 4, rows = 6)
+        val folder = placed.first { it.item.id == 10L }
+        assertEquals(0, folder.cellX)
+        assertEquals(2, folder.cellY)
+        assertEquals(2, folder.spanX)
+        assertEquals(2, folder.spanY)
+
+        val appA = placed.first { it.item.id == 11L }
+        val appB = placed.first { it.item.id == 12L }
+        // Neither app overlaps the 2x2 folder at (0..1, 2..3)
+        assertFalse(appA.cellX in 0..1 && appA.cellY in 2..3)
+        assertFalse(appB.cellX in 0..1 && appB.cellY in 2..3)
+        assertNotEquals(appA.cellX to appA.cellY, appB.cellX to appB.cellY)
     }
 }

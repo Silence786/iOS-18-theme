@@ -41,10 +41,12 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
+import com.glassos.launcher.GridLayoutEngine
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -321,6 +323,34 @@ fun SettingsScreen(
                 }
 
                 // Special Category Panels
+                if (selectedCategory == SettingsCategory.HOME) {
+                    item {
+                        HomeGridPresetsPanel(
+                            currentCols = snapshot.gridColumns,
+                            currentRows = snapshot.gridRows,
+                            accent = snapshot.effectiveAccentColor(),
+                            onSelectPreset = { cols, rows ->
+                                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                viewModel.applyGridPreset(cols, rows)
+                                Toast.makeText(
+                                    context,
+                                    "Applied ${cols}×${rows} grid & filled pages",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onReflowPages = {
+                                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                viewModel.reflowHomePages()
+                                Toast.makeText(
+                                    context,
+                                    "Pages balanced cleanly (${snapshot.gridColumns}×${snapshot.gridRows})",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+                }
+
                 if (selectedCategory == SettingsCategory.PERMISSIONS) {
                     item {
                         PermissionsDetailPanel(
@@ -611,6 +641,102 @@ private fun LiveGlassPreviewPane(snapshot: ThemeSnapshot) {
                     Text("18", color = Color.White, style = textStyles.title3)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeGridPresetsPanel(
+    currentCols: Int,
+    currentRows: Int,
+    accent: Color,
+    onSelectPreset: (Int, Int) -> Unit,
+    onReflowPages: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .padding(16.dp)
+            .testTag("home_grid_presets_panel"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.GridView, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                Column {
+                    Text("Home Grid Layout", color = Color.White, style = textStyles.headline)
+                    Text("Choose columns × rows (reflows pages cleanly)", color = Color.White.copy(alpha = 0.68f), style = textStyles.caption1)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.25f))
+                    .border(1.dp, accent, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text("${currentCols} × ${currentRows}", color = Color.White, style = textStyles.caption1)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GridLayoutEngine.presets.chunked(2).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowPresets.forEach { preset ->
+                        val selected = currentCols == preset.cols && currentRows == preset.rows
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .glassPressScale(0.96f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (selected) accent.copy(alpha = 0.28f)
+                                    else Color.White.copy(alpha = 0.08f)
+                                )
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { onSelectPreset(preset.cols, preset.rows) }
+                                .testTag("grid_preset_${preset.cols}x${preset.rows}")
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(preset.title, color = Color.White, style = textStyles.headline)
+                            Text(preset.subtitle, color = Color.White.copy(alpha = 0.72f), style = textStyles.caption2)
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPressScale(0.97f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.12f))
+                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onReflowPages)
+                .testTag("reflow_home_pages_button")
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "Fill Empty Spaces & Balance Pages (${currentCols}×${currentRows})",
+                color = Color.White,
+                style = textStyles.caption1
+            )
         }
     }
 }

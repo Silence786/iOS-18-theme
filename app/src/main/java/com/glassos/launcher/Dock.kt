@@ -62,6 +62,7 @@ fun Dock(
     draggedItemId: Long? = null,
     hoveredTargetId: Long? = null,
     onItemBoundsChanged: (Long, Rect) -> Unit = { _, _ -> },
+    onChildTouchStateChanged: (Boolean) -> Unit = {},
     onItemDragStart: (HomeItemEntity, Offset) -> Unit = { _, _ -> },
     onItemDragMove: (Offset) -> Unit = {},
     onItemDragEnd: () -> Unit = {},
@@ -71,6 +72,7 @@ fun Dock(
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     val view = LocalView.current
+    val latestEditMode = androidx.compose.runtime.rememberUpdatedState(isEditMode)
     val visibleItems = remember(dockItems, snapshot.dockIconCount) {
         dockItems.take(snapshot.dockIconCount.coerceIn(3, 6))
     }
@@ -143,10 +145,11 @@ fun Dock(
                             }
                             .appItemGestureHandler(
                                 item = item,
-                                isEditMode = isEditMode,
+                                isEditModeProvider = { latestEditMode.value },
                                 hapticStrength = snapshot.hapticStrength,
                                 view = view,
                                 getBoundsInRoot = { rootRect },
+                                onTouchStateChanged = onChildTouchStateChanged,
                                 onTap = { onAppClick(item, iconRect) },
                                 onLongPressOnly = { onAppLongClick(item) },
                                 onDragStart = onItemDragStart,

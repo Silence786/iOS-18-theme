@@ -139,6 +139,9 @@ interface HomeDao {
     @Query("SELECT * FROM pages ORDER BY sortOrder ASC")
     fun observePages(): Flow<List<PageEntity>>
 
+    @Query("SELECT * FROM pages ORDER BY sortOrder ASC")
+    suspend fun getPagesOnce(): List<PageEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPage(page: PageEntity)
 

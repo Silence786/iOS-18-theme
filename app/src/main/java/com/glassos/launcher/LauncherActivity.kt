@@ -96,6 +96,8 @@ class LauncherActivity : AppCompatActivity() {
             val isPageOverviewOpen by viewModel.isPageOverviewOpen.collectAsStateWithLifecycle()
             val quickActionItem by viewModel.quickActionItem.collectAsStateWithLifecycle()
             val editingAppItem by viewModel.editingAppItem.collectAsStateWithLifecycle()
+            val resizingFolderItemId by viewModel.resizingFolderItemId.collectAsStateWithLifecycle()
+            val editingFolderId by viewModel.editingFolderId.collectAsStateWithLifecycle()
             val showCustomizeSheet by viewModel.showCustomizeSheet.collectAsStateWithLifecycle()
             val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
             val notificationCounts by GlassNotificationListenerService.badgeCounts.collectAsStateWithLifecycle()
@@ -135,10 +137,13 @@ class LauncherActivity : AppCompatActivity() {
             BackHandler(
                 enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
                     isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen ||
-                    quickActionItem != null || editingAppItem != null || showCustomizeSheet
+                    quickActionItem != null || editingAppItem != null ||
+                    resizingFolderItemId != null || editingFolderId != null || showCustomizeSheet
             ) {
                 when {
                     isControlCenterOpen -> isControlCenterOpen = false
+                    editingFolderId != null -> viewModel.setEditingFolderId(null)
+                    resizingFolderItemId != null -> viewModel.setResizingFolderItemId(null)
                     editingAppItem != null -> viewModel.setEditingAppItem(null)
                     showCustomizeSheet -> viewModel.setShowCustomizeSheet(false)
                     quickActionItem != null -> viewModel.setQuickActionItem(null)
@@ -211,6 +216,8 @@ class LauncherActivity : AppCompatActivity() {
                             isPageOverviewOpen = isPageOverviewOpen,
                             quickActionItem = quickActionItem,
                             editingAppItem = editingAppItem,
+                            resizingFolderItemId = resizingFolderItemId,
+                            editingFolderId = editingFolderId,
                             showCustomizeSheet = showCustomizeSheet,
                             recentSearches = recentSearches,
                             onNotesChange = { c.settingsStore.updateNotesWidget(it) },
@@ -259,11 +266,22 @@ class LauncherActivity : AppCompatActivity() {
                             onSetEditMode = viewModel::setEditMode,
                             onOpenFolder = viewModel::openFolder,
                             onRenameFolder = viewModel::renameFolder,
+                            onUpdateFolderAppearance = viewModel::updateFolderAppearance,
+                            onResizeFolderItem = viewModel::resizeFolderItem,
+                            onUngroupFolder = viewModel::ungroupFolder,
                             onMoveOutFolder = viewModel::moveOutOfFolder,
                             onRemoveHomeItem = viewModel::removeItemFromHome,
                             onSwapItems = viewModel::swapOrMoveItems,
                             onReorderOrMoveItem = viewModel::reorderOrMoveItem,
                             onMoveItemToPageEnd = viewModel::moveItemToPageEnd,
+                            onMoveItemToCell = viewModel::moveItemToCell,
+                            onAddAppFromLibraryToHome = viewModel::addAppFromLibraryToHome,
+                            onApplyGridPreset = { cols, rows ->
+                                val safeCols = cols.coerceIn(3, 6)
+                                val safeRows = rows.coerceIn(4, 8)
+                                c.settingsStore.update { it.copy(gridColumns = safeCols, gridRows = safeRows) }
+                                viewModel.reflowHomeGrid(safeCols, safeRows)
+                            },
                             onAddToFolder = viewModel::addItemToFolder,
                             onCreateFolder = viewModel::createFolderFromDrop,
                             onUpdateAppearance = c.settingsStore::update,
@@ -272,6 +290,8 @@ class LauncherActivity : AppCompatActivity() {
                             onSetPageOverviewOpen = viewModel::setPageOverviewOpen,
                             onSetQuickActionItem = viewModel::setQuickActionItem,
                             onSetEditingAppItem = viewModel::setEditingAppItem,
+                            onSetResizingFolderItemId = viewModel::setResizingFolderItemId,
+                            onSetEditingFolderId = viewModel::setEditingFolderId,
                             onSetShowCustomizeSheet = viewModel::setShowCustomizeSheet,
                             onAddBuiltInWidget = viewModel::addBuiltInWidget,
                             onTogglePageVisibility = viewModel::togglePageVisibility,
@@ -310,17 +330,29 @@ class LauncherActivity : AppCompatActivity() {
                     ) {
                         val qaItem = quickActionItem
                         if (qaItem != null) {
-                            val app = installedApps.find { it.packageName == qaItem.packageName }
-                            val label = qaItem.labelOverride ?: app?.label ?: qaItem.packageName
+                            val isFolder = qaItem.type == "FOLDER"
+                            val folderEntity = if (isFolder) {
+                                qaItem.parentFolderId?.let { id -> folders.find { it.id == id } }
+                            } else null
+                            val folderItems = if (folderEntity != null) {
+                                homeItems.filter { it.type != "FOLDER" && it.parentFolderId == folderEntity.id }
+                            } else emptyList()
+                            val app = if (!isFolder) installedApps.find { it.packageName == qaItem.packageName } else null
+                            val label = folderEntity?.title ?: qaItem.labelOverride ?: app?.label ?: qaItem.packageName
                             QuickActionSpotlightOverlay(
                                 item = qaItem,
                                 displayLabel = label,
-                                iconBitmap = iconBitmaps["${qaItem.packageName}/${qaItem.className}"],
-                                shortcuts = viewModel.getAppShortcuts(qaItem.packageName),
+                                iconBitmap = if (isFolder) null else iconBitmaps["${qaItem.packageName}/${qaItem.className}"],
+                                shortcuts = if (isFolder) emptyList() else viewModel.getAppShortcuts(qaItem.packageName),
                                 useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                                folder = folderEntity,
+                                folderItems = folderItems,
+                                iconBitmaps = iconBitmaps,
                                 onLaunchApp = {
                                     viewModel.setQuickActionItem(null)
-                                    if (qaItem.packageName == packageName) {
+                                    if (folderEntity != null) {
+                                        viewModel.openFolder(folderEntity.id)
+                                    } else if (qaItem.packageName == packageName) {
                                         startActivity(
                                             Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
                                                 putExtra("from_home", true)
@@ -337,6 +369,20 @@ class LauncherActivity : AppCompatActivity() {
                                 },
                                 onRenameAndEditIcon = {
                                     viewModel.setEditingAppItem(qaItem)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onCustomizeFolderResize = {
+                                    viewModel.setResizingFolderItemId(qaItem.id)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onEditFolderAppearance = {
+                                    if (folderEntity != null) {
+                                        viewModel.setEditingFolderId(folderEntity.id)
+                                    }
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onUngroupFolder = {
+                                    viewModel.ungroupFolder(qaItem)
                                     viewModel.setQuickActionItem(null)
                                 },
                                 onEnterEditMode = {
