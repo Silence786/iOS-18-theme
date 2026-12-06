@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -19,8 +20,11 @@ import androidx.lifecycle.viewModelScope
 import com.glassos.data.FolderEntity
 import com.glassos.data.HomeDao
 import com.glassos.data.HomeItemEntity
+import com.glassos.data.IconOverrideDao
+import com.glassos.data.IconOverrideEntity
 import com.glassos.data.PageEntity
 import com.glassos.data.SettingsStore
+import com.glassos.glass.IconStyle
 import com.glassos.glass.ThemeSnapshot
 import com.glassos.icons.IconEngine
 import com.glassos.icons.ShortcutPinner
@@ -33,11 +37,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -77,6 +87,7 @@ data class WeatherState(
 class LauncherViewModel(
     private val context: Context,
     private val homeDao: HomeDao,
+    private val iconOverrideDao: IconOverrideDao,
     val settingsStore: SettingsStore,
     val iconEngine: IconEngine,
     val shortcutPinner: ShortcutPinner
@@ -119,6 +130,12 @@ class LauncherViewModel(
     private val _quickActionItem = MutableStateFlow<HomeItemEntity?>(null)
     val quickActionItem: StateFlow<HomeItemEntity?> = _quickActionItem.asStateFlow()
 
+    private val _editingAppItem = MutableStateFlow<HomeItemEntity?>(null)
+    val editingAppItem: StateFlow<HomeItemEntity?> = _editingAppItem.asStateFlow()
+
+    private val _showCustomizeSheet = MutableStateFlow(false)
+    val showCustomizeSheet: StateFlow<Boolean> = _showCustomizeSheet.asStateFlow()
+
     private val _weatherState = MutableStateFlow(WeatherState())
     val weatherState: StateFlow<WeatherState> = _weatherState.asStateFlow()
 
@@ -139,6 +156,8 @@ class LauncherViewModel(
     }
 
     private val launcherApps: LauncherApps? = context.getSystemService(LauncherApps::class.java)
+    private val layoutMutex = Mutex()
+    private var didCleanupDuplicates = false
 
     private val appsCallback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
@@ -176,13 +195,36 @@ class LauncherViewModel(
         fetchOpenMeteoWeather()
 
         viewModelScope.launch {
+            val iconSnapshotFlow = snapshot
+                .map { s ->
+                    listOf(
+                        s.iconStyle,
+                        s.iconShape,
+                        s.themeMode,
+                        s.useBuiltInIosDarkPack,
+                        s.squircleExponent,
+                        s.iconGloss,
+                        s.iconRimLight,
+                        s.iconInnerShadow,
+                        s.iconGlyphScale,
+                        s.iconPaddingDp,
+                        s.iconSaturation,
+                        s.effectiveAccentColor().value,
+                        s.selectedIconPack,
+                        s.legacyBgHandling
+                    ) to s
+                }
+                .distinctUntilChanged { a, b -> a.first == b.first }
+                .map { it.second }
+                .debounce(120)
+
             combine(
                 _installedApps,
-                snapshot.debounce(150),
+                iconSnapshotFlow,
                 iconEngine.cacheVersion
-            ) { apps, snap, _ ->
-                apps to snap
-            }.collect { (apps, snap) ->
+            ) { apps, snap, cacheVer ->
+                Triple(apps, snap, cacheVer)
+            }.collect { (apps, snap, _) ->
                 regenerateIconsProgressively(apps, snap)
             }
         }
@@ -227,14 +269,41 @@ class LauncherViewModel(
                     )
                 }
             }
-            val sorted = list.sortedBy { it.label.lowercase(Locale.getDefault()) }
-            _installedApps.value = sorted
-            seedInitialLayoutIfEmpty(sorted)
+            val seenPkg = HashSet<String>()
+            val deduped = list.filter { app ->
+                val dedupeKey = "${app.packageName}:${app.isWorkProfile}"
+                seenPkg.add(dedupeKey)
+            }.sortedBy { it.label.lowercase(Locale.getDefault()) }
+
+            _installedApps.value = deduped
+            deduplicateExistingHomeItemsIfNeeded()
+            seedInitialLayoutIfEmpty(deduped)
         }
     }
 
-    private suspend fun seedInitialLayoutIfEmpty(apps: List<InstalledApp>) {
-        if (homeDao.getAllItemsOnce().isNotEmpty() || apps.isEmpty()) return
+    private suspend fun deduplicateExistingHomeItemsIfNeeded() {
+        if (didCleanupDuplicates) return
+        layoutMutex.withLock {
+            if (didCleanupDuplicates) return
+            didCleanupDuplicates = true
+            val existing = homeDao.getAllItemsOnce()
+            if (existing.isEmpty()) return
+            val seenApps = HashSet<String>()
+            val duplicateIds = mutableListOf<Long>()
+            for (item in existing) {
+                if (item.type == "APP" && item.packageName.isNotBlank()) {
+                    val key = "${item.packageName}:${item.userSerial}"
+                    if (!seenApps.add(key)) {
+                        duplicateIds.add(item.id)
+                    }
+                }
+            }
+            duplicateIds.forEach { homeDao.deleteItemById(it) }
+        }
+    }
+
+    private suspend fun seedInitialLayoutIfEmpty(apps: List<InstalledApp>) = layoutMutex.withLock {
+        if (homeDao.getAllItemsOnce().isNotEmpty() || apps.isEmpty()) return@withLock
 
         homeDao.insertPage(PageEntity(pageIndex = 0, hidden = false, sortOrder = 0))
         homeDao.insertPage(PageEntity(pageIndex = 1, hidden = false, sortOrder = 1))
@@ -280,18 +349,18 @@ class LauncherViewModel(
             )
         )
 
-        // Remaining apps on pages 0 & 1
+        // Remaining apps paginated strictly to fit non-scrolling horizontal pages
         var page = 0
         var x = 0
         var y = 2
-        val cols = snapshot.value.gridColumns.coerceIn(3, 6)
-        val rows = snapshot.value.gridRows.coerceIn(4, 8)
+        val cols = snapshot.value.gridColumns.coerceIn(3, 5)
+        val rows = snapshot.value.gridRows.coerceIn(4, 6)
         for (app in apps.drop(4)) {
             if (y >= rows) {
                 page++
                 x = 0
                 y = 0
-                if (page > 3) break
+                if (page > 20) break
                 homeDao.insertPage(PageEntity(pageIndex = page, hidden = false, sortOrder = page))
             }
             initialItems.add(
@@ -315,14 +384,95 @@ class LauncherViewModel(
 
     private suspend fun regenerateIconsProgressively(apps: List<InstalledApp>, snap: ThemeSnapshot) {
         withContext(Dispatchers.IO) {
-            val map = _iconBitmaps.value.toMutableMap()
-            for (app in apps) {
-                val bmp = iconEngine.getRenderedIcon(app.packageName, app.className, app.userHandle, snap)
+            if (apps.isEmpty()) return@withContext
+            val priorityPkgs = homeItems.value
+                .filter { it.isDock || it.pageIndex == 0 }
+                .map { it.packageName }
+                .toHashSet()
+            val ordered = apps.sortedByDescending { priorityPkgs.contains(it.packageName) }
+
+            val working = _iconBitmaps.value.toMutableMap()
+            var countInChunk = 0
+            for (app in ordered) {
+                val bmp = iconEngine.getRenderedIcon(app.packageName, app.className, app.userHandle, snap, app.label)
                 if (bmp != null) {
-                    map["${app.packageName}/${app.className}"] = bmp
+                    working["${app.packageName}/${app.className}"] = bmp
+                }
+                countInChunk++
+                if (countInChunk >= 16) {
+                    _iconBitmaps.value = working.toMap()
+                    countInChunk = 0
                 }
             }
-            _iconBitmaps.value = map
+            _iconBitmaps.value = working.toMap()
+        }
+    }
+
+    fun updateAppCustomAppearance(
+        item: HomeItemEntity,
+        customLabel: String?,
+        styleOverride: IconStyle?,
+        customImageUri: Uri?,
+        resetToDefault: Boolean
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanLabel = if (resetToDefault) null else customLabel?.trim()?.ifBlank { null }
+            homeDao.updateItem(item.copy(labelOverride = cleanLabel))
+
+            val customDir = File(context.filesDir, "custom_icons").apply { mkdirs() }
+            val destFile = File(customDir, "${item.packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.png")
+
+            if (resetToDefault) {
+                if (destFile.exists()) destFile.delete()
+                iconOverrideDao.deleteOverride(item.packageName)
+            } else {
+                val existing = iconOverrideDao.getOverridesOnce().find { it.packageName == item.packageName }
+                var customPath = existing?.customPath ?: ""
+                if (customImageUri != null) {
+                    runCatching {
+                        context.contentResolver.openInputStream(customImageUri)?.use { stream ->
+                            val raw = BitmapFactory.decodeStream(stream)
+                            if (raw != null) {
+                                val size = 288
+                                val scaled = Bitmap.createScaledBitmap(raw, size, size, true)
+                                FileOutputStream(destFile).use { out ->
+                                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                }
+                                if (scaled !== raw) scaled.recycle()
+                                raw.recycle()
+                                customPath = destFile.absolutePath
+                            }
+                        }
+                    }
+                }
+                val styleStr = styleOverride?.name ?: ""
+                if (styleStr.isBlank() && customPath.isBlank()) {
+                    iconOverrideDao.deleteOverride(item.packageName)
+                } else {
+                    iconOverrideDao.upsertOverride(
+                        IconOverrideEntity(
+                            packageName = item.packageName,
+                            style = styleStr,
+                            customPath = customPath
+                        )
+                    )
+                }
+            }
+
+            iconEngine.invalidatePackage(item.packageName)
+            val appInfo = _installedApps.value.find { it.packageName == item.packageName }
+            val freshBmp = iconEngine.getRenderedIcon(
+                packageName = item.packageName,
+                className = item.className,
+                userHandle = appInfo?.userHandle ?: Process.myUserHandle(),
+                snapshot = snapshot.value,
+                label = cleanLabel ?: appInfo?.label ?: item.packageName
+            )
+            if (freshBmp != null) {
+                val updated = _iconBitmaps.value.toMutableMap()
+                updated["${item.packageName}/${item.className}"] = freshBmp
+                _iconBitmaps.value = updated
+            }
         }
     }
 
@@ -488,6 +638,14 @@ class LauncherViewModel(
         _quickActionItem.value = item
     }
 
+    fun setEditingAppItem(item: HomeItemEntity?) {
+        _editingAppItem.value = item
+    }
+
+    fun setShowCustomizeSheet(show: Boolean) {
+        _showCustomizeSheet.value = show
+    }
+
     fun removeItemFromHome(item: HomeItemEntity) {
         viewModelScope.launch {
             homeDao.deleteItemById(item.id)
@@ -500,27 +658,220 @@ class LauncherViewModel(
         }
     }
 
-    fun createFolderFromDrop(source: HomeItemEntity, target: HomeItemEntity) {
+    fun swapOrMoveItems(source: HomeItemEntity, target: HomeItemEntity) {
+        reorderOrMoveItem(source, target, insertAfter = false)
+    }
+
+    fun reorderOrMoveItem(
+        source: HomeItemEntity,
+        target: HomeItemEntity,
+        insertAfter: Boolean = false
+    ) {
+        if (source.id == target.id) return
+        viewModelScope.launch(Dispatchers.IO) {
+            layoutMutex.withLock {
+                val all = homeDao.getAllItemsOnce()
+                val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val liveTarget = all.find { it.id == target.id } ?: return@withLock
+
+                // Both in Dock -> shift cleanly within Dock
+                if (liveSource.isDock && liveTarget.isDock) {
+                    val dockOrdered = all
+                        .filter { it.isDock }
+                        .sortedBy { it.cellX }
+                        .toMutableList()
+                    val fromIdx = dockOrdered.indexOfFirst { it.id == liveSource.id }
+                    if (fromIdx < 0) return@withLock
+                    val moved = dockOrdered.removeAt(fromIdx)
+                    val targetIdx = dockOrdered.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
+                    val insertIdx = (if (insertAfter) targetIdx + 1 else targetIdx).coerceIn(0, dockOrdered.size)
+                    dockOrdered.add(insertIdx, moved)
+                    val updated = dockOrdered.mapIndexed { idx, item ->
+                        item.copy(cellX = idx, cellY = 0, isDock = true)
+                    }
+                    homeDao.updateItems(updated)
+                    return@withLock
+                }
+
+                // Cross between Dock and Grid -> clean position swap
+                if (liveSource.isDock != liveTarget.isDock) {
+                    val updatedSource = liveSource.copy(
+                        pageIndex = liveTarget.pageIndex,
+                        cellX = liveTarget.cellX,
+                        cellY = liveTarget.cellY,
+                        isDock = liveTarget.isDock,
+                        parentFolderId = liveTarget.parentFolderId
+                    )
+                    val updatedTarget = liveTarget.copy(
+                        pageIndex = liveSource.pageIndex,
+                        cellX = liveSource.cellX,
+                        cellY = liveSource.cellY,
+                        isDock = liveSource.isDock,
+                        parentFolderId = liveSource.parentFolderId
+                    )
+                    homeDao.updateItems(listOf(updatedSource, updatedTarget))
+                    return@withLock
+                }
+
+                val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+
+                // Same grid page -> insert & shift intermediate items forward/backward atomically
+                if (liveSource.pageIndex == liveTarget.pageIndex) {
+                    val pageMovable = all
+                        .filter {
+                            !it.isDock &&
+                                it.pageIndex == liveTarget.pageIndex &&
+                                it.type != "WIDGET" &&
+                                (it.type == "FOLDER" || it.parentFolderId == null)
+                        }
+                        .sortedWith(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }, { it.id }))
+                        .toMutableList()
+
+                    val slots = pageMovable.map { it.cellX to it.cellY }
+                    val srcIdx = pageMovable.indexOfFirst { it.id == liveSource.id }
+                    val origTargetIdx = pageMovable.indexOfFirst { it.id == liveTarget.id }
+                    if (srcIdx < 0 || origTargetIdx < 0) return@withLock
+
+                    val moved = pageMovable.removeAt(srcIdx)
+                    val baseTargetIdx = pageMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
+                    val insertIdx = (if (insertAfter) baseTargetIdx + 1 else baseTargetIdx).coerceIn(0, pageMovable.size)
+
+                    pageMovable.add(insertIdx, moved)
+                    val updated = pageMovable.mapIndexed { idx, item ->
+                        val (cx, cy) = slots[idx]
+                        item.copy(cellX = cx, cellY = cy, parentFolderId = if (item.type == "FOLDER") item.parentFolderId else null)
+                    }
+                    homeDao.updateItems(updated)
+                    return@withLock
+                }
+
+                // Moving across pages: insert onto target page at target's slot and compute clean coordinates
+                val targetMovable = all
+                    .filter {
+                        !it.isDock &&
+                            it.pageIndex == liveTarget.pageIndex &&
+                            it.type != "WIDGET" &&
+                            (it.type == "FOLDER" || it.parentFolderId == null)
+                    }
+                    .sortedWith(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }, { it.id }))
+                    .toMutableList()
+
+                val existingSlots = targetMovable.map { it.cellX to it.cellY }.toMutableList()
+                val lastSlot = existingSlots.lastOrNull() ?: (0 to -1)
+                val nextSlot = if (lastSlot.first + 1 >= cols) 0 to (lastSlot.second + 1) else (lastSlot.first + 1) to lastSlot.second
+                existingSlots.add(nextSlot)
+
+                val tgtIdx = targetMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
+                val insertIdx = (if (insertAfter) tgtIdx + 1 else tgtIdx).coerceIn(0, targetMovable.size)
+                targetMovable.add(
+                    insertIdx,
+                    liveSource.copy(
+                        pageIndex = liveTarget.pageIndex,
+                        isDock = false,
+                        parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
+                    )
+                )
+                val updatedTargetPage = targetMovable.mapIndexed { idx, item ->
+                    val (cx, cy) = existingSlots[idx]
+                    item.copy(pageIndex = liveTarget.pageIndex, cellX = cx, cellY = cy, isDock = false)
+                }
+                homeDao.updateItems(updatedTargetPage)
+            }
+        }
+    }
+
+    fun moveItemToPageEnd(source: HomeItemEntity, targetPage: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            layoutMutex.withLock {
+                val all = homeDao.getAllItemsOnce()
+                val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+
+                val pageItems = all.filter {
+                    !it.isDock &&
+                        it.pageIndex == targetPage &&
+                        it.id != liveSource.id &&
+                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                }
+
+                if (!liveSource.isDock && liveSource.pageIndex == targetPage) {
+                    val movable = pageItems
+                        .filter { it.type != "WIDGET" }
+                        .sortedWith(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }, { it.id }))
+                    val allGridWithSource = (movable + liveSource)
+                    val slots = (movable.map { it.cellX to it.cellY } + listOf(
+                        pageItems.filter { it.type != "WIDGET" }
+                            .maxWithOrNull(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }))
+                            ?.let { last ->
+                                if (last.cellX + 1 >= cols) 0 to (last.cellY + 1) else (last.cellX + 1) to last.cellY
+                            } ?: (0 to 0)
+                    ))
+                    val updated = allGridWithSource.mapIndexed { idx, item ->
+                        val (cx, cy) = slots.getOrElse(idx) { (idx % cols) to (idx / cols) }
+                        item.copy(cellX = cx, cellY = cy, pageIndex = targetPage, isDock = false)
+                    }
+                    homeDao.updateItems(updated)
+                } else {
+                    val widgetsBottomY = pageItems
+                        .filter { it.type == "WIDGET" }
+                        .maxOfOrNull { it.cellY + it.spanY } ?: 0
+                    val lastMovable = pageItems
+                        .filter { it.type != "WIDGET" }
+                        .maxWithOrNull(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }))
+                    val (nx, ny) = if (lastMovable == null) {
+                        0 to widgetsBottomY
+                    } else if (lastMovable.cellX + 1 >= cols) {
+                        0 to (lastMovable.cellY + 1)
+                    } else {
+                        (lastMovable.cellX + 1) to lastMovable.cellY
+                    }
+                    homeDao.updateItem(
+                        liveSource.copy(
+                            pageIndex = targetPage,
+                            cellX = nx,
+                            cellY = ny,
+                            isDock = false,
+                            parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun addItemToFolder(item: HomeItemEntity, folderId: Long) {
         viewModelScope.launch {
-            val folderId = homeDao.insertFolder(
-                FolderEntity(
-                    title = "Folder",
-                    pageIndex = target.pageIndex,
-                    cellX = target.cellX,
-                    cellY = target.cellY
+            layoutMutex.withLock {
+                homeDao.updateItem(item.copy(parentFolderId = folderId, isDock = false))
+            }
+        }
+    }
+
+    fun createFolderFromDrop(source: HomeItemEntity, target: HomeItemEntity) {
+        if (source.id == target.id || source.type != "APP" || target.type != "APP") return
+        viewModelScope.launch {
+            layoutMutex.withLock {
+                val folderId = homeDao.insertFolder(
+                    FolderEntity(
+                        title = "Folder",
+                        pageIndex = target.pageIndex,
+                        cellX = target.cellX,
+                        cellY = target.cellY
+                    )
                 )
-            )
-            homeDao.insertItem(
-                HomeItemEntity(
-                    type = "FOLDER",
-                    pageIndex = target.pageIndex,
-                    cellX = target.cellX,
-                    cellY = target.cellY,
-                    parentFolderId = folderId
+                homeDao.insertItem(
+                    HomeItemEntity(
+                        type = "FOLDER",
+                        pageIndex = target.pageIndex,
+                        cellX = target.cellX,
+                        cellY = target.cellY,
+                        parentFolderId = folderId,
+                        isDock = target.isDock
+                    )
                 )
-            )
-            homeDao.updateItem(target.copy(parentFolderId = folderId, isDock = false))
-            homeDao.updateItem(source.copy(parentFolderId = folderId, isDock = false))
+                homeDao.updateItem(target.copy(parentFolderId = folderId, isDock = false))
+                homeDao.updateItem(source.copy(parentFolderId = folderId, isDock = false))
+            }
         }
     }
 

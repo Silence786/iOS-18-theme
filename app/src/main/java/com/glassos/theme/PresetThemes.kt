@@ -30,16 +30,16 @@ object PresetThemes {
             id = "preset_ios_dark",
             name = "iOS Dark",
             builtIn = true,
-            previewColors = listOf(0xFF101322, 0xFF0A84FF, 0xFF5E5CE6),
+            previewColors = listOf(0xFF0B0C10, 0xFF3A3F52, 0xFF636366),
             snapshot = ThemeSnapshot(
                 themeMode = ThemeMode.DARK,
-                accentColorHex = 0xFF0A84FF,
+                accentColorHex = 0xFF3A3F52,
                 autoAccentFromWallpaper = false,
                 glassPreset = GlassPreset.LIQUID,
                 blurRadiusDp = 30f,
                 tintOpacity = 0.24f,
                 refractionStrength = 0.72f,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.IOS_DARK
             )
         ),
         GlassThemeItem(
@@ -196,16 +196,16 @@ object PresetThemes {
             id = "preset_graphite",
             name = "Graphite",
             builtIn = true,
-            previewColors = listOf(0xFF141416, 0xFF636366, 0xFF0A84FF),
+            previewColors = listOf(0xFF0D0D10, 0xFF2C2C32, 0xFF636366),
             snapshot = ThemeSnapshot(
                 themeMode = ThemeMode.DARK,
-                accentColorHex = 0xFF8E8E93,
+                accentColorHex = 0xFF636366,
                 autoAccentFromWallpaper = false,
                 glassPreset = GlassPreset.DARK_SMOKE,
                 blurRadiusDp = 46f,
                 tintOpacity = 0.45f,
-                iconShape = IconShape.ROUNDED_SQUARE,
-                iconStyle = IconStyle.FROSTED_TILE
+                iconShape = IconShape.SQUIRCLE,
+                iconStyle = IconStyle.IOS_DARK
             )
         )
     )

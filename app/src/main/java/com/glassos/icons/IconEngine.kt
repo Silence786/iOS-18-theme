@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.util.LruCache
@@ -50,6 +51,7 @@ class IconEngine(
             snapshot.iconStyle.name,
             snapshot.iconShape.name,
             snapshot.themeMode.name,
+            snapshot.useBuiltInIosDarkPack,
             snapshot.squircleExponent,
             snapshot.iconGloss,
             snapshot.iconRimLight,
@@ -60,7 +62,7 @@ class IconEngine(
             snapshot.effectiveAccentColor().value.toString(),
             snapshot.selectedIconPack,
             snapshot.legacyBgHandling,
-            "hd288",
+            "hd288_v2",
             overrideHash
         ).joinToString("_").hashCode()
         return "${packageName}_$styleHash"
@@ -70,7 +72,8 @@ class IconEngine(
         packageName: String,
         className: String,
         userHandle: UserHandle = Process.myUserHandle(),
-        snapshot: ThemeSnapshot
+        snapshot: ThemeSnapshot,
+        label: String = ""
     ): Bitmap? = withContext(Dispatchers.IO) {
         val override = iconOverrideDao.getOverridesOnce().find { it.packageName == packageName }
         val overrideHash = override?.hashCode() ?: 0
@@ -86,11 +89,17 @@ class IconEngine(
             }
         }
 
-        val rendered = renderFresh(packageName, className, userHandle, snapshot, override) ?: return@withContext null
+        val rendered = renderFresh(packageName, className, label, userHandle, snapshot, override)
         memoryCache.put(key, rendered)
         try {
             FileOutputStream(diskFile).use { out ->
-                rendered.compress(Bitmap.CompressFormat.WEBP_LOSSY, 96, out)
+                val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+                rendered.compress(fmt, 94, out)
             }
         } catch (t: Throwable) {
             Logger.w("IconEngine", "Failed writing icon disk cache", t)
@@ -101,39 +110,70 @@ class IconEngine(
     private fun renderFresh(
         packageName: String,
         className: String,
+        label: String,
         userHandle: UserHandle,
         snapshot: ThemeSnapshot,
         override: IconOverrideEntity?
-    ): Bitmap? {
-        val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return null
+    ): Bitmap {
+        val styleOverride = override?.style?.takeIf { it.isNotBlank() }?.let { name ->
+            runCatching { IconStyle.valueOf(name) }.getOrNull()
+        }
+        val effectiveStyle = styleOverride ?: snapshot.iconStyle
+
+        val launcherApps = context.getSystemService(LauncherApps::class.java)
         val activities = try {
-            launcherApps.getActivityList(packageName, userHandle)
+            launcherApps?.getActivityList(packageName, userHandle) ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
         val activityInfo = activities.find { it.componentName.className == className } ?: activities.firstOrNull()
-        val rawDrawable = try {
-            activityInfo?.getBadgedIcon(0) ?: context.packageManager.getApplicationIcon(packageName)
-        } catch (_: Throwable) {
-            return null
+        val resolvedLabel = label.ifBlank { activityInfo?.label?.toString() ?: packageName }
+
+        if (snapshot.useBuiltInIosDarkPack &&
+            override?.customPath.isNullOrBlank() &&
+            styleOverride == null &&
+            snapshot.selectedIconPack.isBlank() &&
+            (effectiveStyle == IconStyle.IOS_DARK || effectiveStyle == IconStyle.LIQUID_GLASS)
+        ) {
+            Ios18DarkIconPack.renderIfMatched(
+                packageName = packageName,
+                label = resolvedLabel,
+                snapshot = snapshot,
+                size = 288
+            )?.let { return it }
         }
+
+        val pm = context.packageManager
+        val rawDrawable = runCatching { activityInfo?.getBadgedIcon(0) }.getOrNull()
+            ?: runCatching {
+                if (className.isNotBlank()) pm.getActivityIcon(ComponentName(packageName, className)) else null
+            }.getOrNull()
+            ?: runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+            ?: runCatching { pm.defaultActivityIcon }.getOrNull()
 
         val customBmp = override?.customPath?.takeIf { it.isNotBlank() }?.let { path ->
             BitmapFactory.decodeFile(path)
         } ?: loadFromIconPackIfSelected(snapshot.selectedIconPack, override?.packEntry ?: "$packageName/$className")
 
-        val styleOverride = override?.style?.takeIf { it.isNotBlank() }?.let { name ->
-            runCatching { IconStyle.valueOf(name) }.getOrNull()
+        if (rawDrawable == null && customBmp == null) {
+            return GlassIconRenderer.renderMonogramFallback(resolvedLabel, snapshot)
         }
 
+        val safeDrawable = rawDrawable ?: android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
         val backdrop = backdropCache.analysis.value.lightBlurBitmap
         return GlassIconRenderer.render(
-            rawIcon = rawDrawable,
+            rawIcon = safeDrawable,
             snapshot = snapshot,
             styleOverride = styleOverride,
             customForeground = customBmp,
             backdropSample = backdrop
         )
+    }
+
+    fun invalidatePackage(packageName: String) {
+        val prefix = "${packageName}_"
+        memoryCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { memoryCache.remove(it) }
+        diskDir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
     }
 
     fun clearCache() {

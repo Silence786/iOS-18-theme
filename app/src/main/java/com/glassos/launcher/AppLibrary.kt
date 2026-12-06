@@ -207,6 +207,7 @@ fun AppLibraryScreen(
                                             val app = appsInCat.getOrNull(idx)
                                             if (app != null) {
                                                 val bmp = iconBitmaps["${app.packageName}/${app.className}"]
+                                                val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
                                                 Box(
                                                     modifier = Modifier
                                                         .size(58.dp)
@@ -217,14 +218,18 @@ fun AppLibraryScreen(
                                                         },
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    if (bmp != null) {
+                                                    if (imgBmp != null) {
                                                         Image(
-                                                            bitmap = bmp.asImageBitmap(),
+                                                            bitmap = imgBmp,
                                                             contentDescription = app.label,
                                                             modifier = Modifier.size(54.dp)
                                                         )
                                                     } else {
-                                                        Icon(Icons.Rounded.Apps, contentDescription = app.label, tint = Color.White)
+                                                        Text(
+                                                            text = app.label.take(1).uppercase(),
+                                                            color = Color.White,
+                                                            style = textStyles.headline
+                                                        )
                                                     }
                                                 }
                                             } else {
@@ -257,6 +262,7 @@ fun AppLibraryScreen(
                 ) {
                     items(listApps, key = { "${it.packageName}/${it.className}" }) { app ->
                         val bmp = iconBitmaps["${app.packageName}/${app.className}"]
+                        val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
                         val isLocked = lockedPackages.contains(app.packageName)
                         Row(
                             modifier = Modifier
@@ -270,9 +276,9 @@ fun AppLibraryScreen(
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (bmp != null) {
+                            if (imgBmp != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = imgBmp,
                                     contentDescription = app.label,
                                     modifier = Modifier.size(44.dp)
                                 )
@@ -281,10 +287,10 @@ fun AppLibraryScreen(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.2f)),
+                                        .background(Color(0xFF1E1F26)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White)
+                                    Text(app.label.take(1).uppercase(), color = Color.White, style = textStyles.headline)
                                 }
                             }
                             Spacer(Modifier.width(12.dp))

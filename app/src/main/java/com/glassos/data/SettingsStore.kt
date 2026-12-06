@@ -65,7 +65,16 @@ class SettingsStore(private val context: Context) {
     private val KEY_NOTES_WIDGET = stringPreferencesKey("notes_widget_text")
     private val KEY_MARKETPLACE_URL = stringPreferencesKey("theme_marketplace_url")
 
-    private val _snapshot = MutableStateFlow(ThemeSnapshot())
+    private val bootPrefs: SharedPreferences by lazy {
+        context.getSharedPreferences("glassos_boot_flags", Context.MODE_PRIVATE)
+    }
+
+    private val _snapshot = MutableStateFlow(
+        ThemeSnapshot(
+            onboardingCompleted = context.getSharedPreferences("glassos_boot_flags", Context.MODE_PRIVATE)
+                .getBoolean("onboarding_completed", false)
+        )
+    )
     val snapshot: StateFlow<ThemeSnapshot> = _snapshot.asStateFlow()
 
     private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
@@ -117,6 +126,7 @@ class SettingsStore(private val context: Context) {
                 if (!raw.isNullOrBlank()) {
                     try {
                         val decoded = json.decodeFromString<ThemeSnapshot>(raw)
+                        bootPrefs.edit().putBoolean("onboarding_completed", decoded.onboardingCompleted).apply()
                         _snapshot.value = decoded
                         ThemeBus.publish(decoded)
                     } catch (t: Throwable) {
@@ -143,6 +153,7 @@ class SettingsStore(private val context: Context) {
 
     fun update(transform: (ThemeSnapshot) -> ThemeSnapshot) {
         val next = transform(_snapshot.value)
+        bootPrefs.edit().putBoolean("onboarding_completed", next.onboardingCompleted).apply()
         _snapshot.value = next
         ThemeBus.publish(next)
         scope.launch {
@@ -154,6 +165,7 @@ class SettingsStore(private val context: Context) {
     }
 
     fun replaceSnapshot(newSnapshot: ThemeSnapshot) {
+        bootPrefs.edit().putBoolean("onboarding_completed", newSnapshot.onboardingCompleted).apply()
         _snapshot.value = newSnapshot
         ThemeBus.publish(newSnapshot)
         scope.launch {

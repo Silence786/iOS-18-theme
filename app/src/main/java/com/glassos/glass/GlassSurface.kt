@@ -32,9 +32,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -77,12 +75,12 @@ fun GlassThemeProvider(
             onPrimary = Color.White,
             secondary = accent,
             onSecondary = Color.White,
-            surface = Color(0xFF1A2034),
+            surface = Color(0xFF1C1D22),
             onSurface = Color.White,
-            background = Color(0xFF0A1022),
+            background = Color(0xFF101116),
             onBackground = Color.White,
-            surfaceVariant = Color(0xFF232B45),
-            onSurfaceVariant = Color(0xFFDCE3F5)
+            surfaceVariant = Color(0xFF26272E),
+            onSurfaceVariant = Color(0xFFE5E5EA)
         )
     } else {
         darkColorScheme(
@@ -90,12 +88,12 @@ fun GlassThemeProvider(
             onPrimary = Color.White,
             secondary = accent,
             onSecondary = Color.White,
-            surface = Color(0xFF0B0E18),
+            surface = Color(0xFF0A0A0D),
             onSurface = Color.White,
-            background = Color(0xFF04060D),
+            background = Color(0xFF050507),
             onBackground = Color.White,
-            surfaceVariant = Color(0xFF141928),
-            onSurfaceVariant = Color(0xFFD2DAEE)
+            surfaceVariant = Color(0xFF141519),
+            onSurfaceVariant = Color(0xFFD1D1D6)
         )
     }
 
@@ -122,8 +120,6 @@ fun Modifier.liquidGlass(
     val isDark = LocalIsDarkTheme.current
     val preset = presetOverride ?: snapshot.glassPreset
 
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val tilt by (engine?.tilt?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(Offset.Zero) })
     val quality by (engine?.qualityManager?.effectiveQuality?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(EffectiveQuality.HIGH) })
 
@@ -132,11 +128,11 @@ fun Modifier.liquidGlass(
     val isSolidFallback = snapshot.reduceTransparency || preset == GlassPreset.SOLID
 
     val resolvedTintColor = when {
-        isSolidFallback -> if (isDark) Color(0xFF10131C) else Color(0xFF1E263B)
-        preset == GlassPreset.DARK_SMOKE -> Color(0xFF080A12)
+        isSolidFallback -> if (isDark) Color(0xFF0E0E12) else Color(0xFF1E1F24)
+        preset == GlassPreset.DARK_SMOKE -> Color(0xFF070709)
         preset == GlassPreset.TINTED -> accentTint ?: snapshot.effectiveAccentColor()
-        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF101628) else Color(0xFF243356)
-        else -> if (isDark) Color(0xFF0C101C) else Color(0xFF1C2744)
+        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF111216) else Color(0xFF22242B)
+        else -> if (isDark) Color(0xFF0D0E12) else Color(0xFF1C1D24)
     }
 
     val effectiveAlpha = when {
@@ -158,10 +154,22 @@ fun Modifier.liquidGlass(
     val topGlossAlpha = if (isSolidFallback) 0.06f else (0.14f * snapshot.specularRimIntensity).coerceIn(0.04f, 0.24f)
     val baseAlpha = effectiveAlpha.coerceIn(0.16f, 0.96f)
 
+    val cachedNoiseBrush = remember(engine, snapshot.grainAmount, useLiveBlur, quality) {
+        if (snapshot.grainAmount > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur
+        ) {
+            runCatching {
+                val noiseShader = engine.obtainNoiseShader()
+                noiseShader.setFloatUniform("uAmount", snapshot.grainAmount)
+                noiseShader.setFloatUniform("uSeed", 1.37f)
+                ShaderBrush(noiseShader)
+            }.getOrNull()
+        } else null
+    }
+
     // Note: Background blur is handled by BlurredBackdropLayer / Window blurBehind so
     // Modifier.liquidGlass never blurs foreground text, buttons, or icons inside the card.
     this
-        .onSizeChanged { size = it }
         .shadow(
             elevation = outerShadowElevation,
             shape = shape,
@@ -178,14 +186,14 @@ fun Modifier.liquidGlass(
             )
         )
         .drawWithContent {
+            val cornerPx = scaledRadius.toPx()
+            val w = this.size.width.coerceAtLeast(1f)
+            val h = this.size.height.coerceAtLeast(1f)
+
             if (!isSolidFallback) {
-                val cornerPx = scaledRadius.toPx()
                 // Subtle liquid top sheen behind content
                 if (snapshot.tiltSheenEnabled && preset == GlassPreset.LIQUID && quality != EffectiveQuality.BATTERY) {
-                    val sheenCenter = Offset(
-                        x = size.width * (0.35f + tilt.x * snapshot.tiltSheenSensitivity * 0.3f),
-                        y = size.height * (0.20f + tilt.y * snapshot.tiltSheenSensitivity * 0.3f)
-                    )
+                    val sheenCenter = Offset(x = w * 0.35f, y = h * 0.20f)
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -193,7 +201,7 @@ fun Modifier.liquidGlass(
                                 Color.Transparent
                             ),
                             center = sheenCenter,
-                            radius = (size.width.coerceAtLeast(size.height) * 0.78f).coerceAtLeast(1f)
+                            radius = maxOf(w, h) * 0.78f
                         )
                     )
                 }
@@ -202,8 +210,8 @@ fun Modifier.liquidGlass(
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                accentTint.copy(alpha = 0.20f),
-                                accentTint.copy(alpha = 0.06f)
+                                accentTint.copy(alpha = 0.22f),
+                                accentTint.copy(alpha = 0.07f)
                             )
                         )
                     )
@@ -215,45 +223,41 @@ fun Modifier.liquidGlass(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.White.copy(alpha = 0.09f * snapshot.specularRimIntensity),
-                                Color.Black.copy(alpha = 0.22f * snapshot.innerShadowStrength)
+                                Color.Black.copy(alpha = 0.24f * snapshot.innerShadowStrength)
                             ),
-                            start = Offset(0f, 0f),
-                            end = Offset(this.size.width, this.size.height)
+                            start = Offset.Zero,
+                            end = Offset(w, h)
                         ),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
                         style = Stroke(width = rimWidthDp.toPx() * 1.5f)
                     )
                 }
 
-                // Subtle anti-banding grain behind text
-                if (snapshot.grainAmount > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur
-                ) {
-                    try {
-                        val noiseShader = engine.obtainNoiseShader()
-                        noiseShader.setFloatUniform("uAmount", snapshot.grainAmount)
-                        noiseShader.setFloatUniform("uSeed", 1.37f)
-                        drawRect(brush = ShaderBrush(noiseShader), alpha = 0.25f)
-                    } catch (_: Throwable) {
-                    }
+                if (cachedNoiseBrush != null) {
+                    drawRect(brush = cachedNoiseBrush, alpha = 0.25f)
                 }
             }
+
             drawContent()
+
+            // Specular rim border drawn in drawWithContent using DrawScope.size (zero extra layout pass)
+            if (rimWidthDp > 0.dp) {
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = (0.68f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.18f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.06f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.30f * rimAlpha).coerceIn(0f, 1f))
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(w, h)
+                    ),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(width = rimWidthDp.toPx())
+                )
+            }
         }
-        .border(
-            width = rimWidthDp,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = (0.72f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.20f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.06f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.34f * rimAlpha).coerceIn(0f, 1f))
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
-            ),
-            shape = shape
-        )
 }
 
 private fun Color.compositeOverHighlight(highlightAlpha: Float): Color {

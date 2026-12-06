@@ -2,28 +2,45 @@ package com.glassos.launcher
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,9 +48,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -41,43 +59,70 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.glassos.MainActivity
 import com.glassos.data.FolderEntity
 import com.glassos.data.HomeItemEntity
@@ -86,16 +131,190 @@ import com.glassos.glass.BlurredBackdropLayer
 import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
+import com.glassos.glass.IconStyle
 import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.ThemeMode
+import com.glassos.glass.ThemeSnapshot
 import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.overlay.DynamicIslandPill
 import com.glassos.overlay.LockScreenActivity
 import com.glassos.util.Haptics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private enum class DragDropAction { CREATE_FOLDER, ADD_TO_FOLDER, MOVE_BEFORE, MOVE_AFTER }
+
+private data class DragDropHit(
+    val target: HomeItemEntity,
+    val action: DragDropAction
+)
+
+internal fun Modifier.appItemGestureHandler(
+    item: HomeItemEntity,
+    isEditMode: Boolean,
+    hapticStrength: Float,
+    view: android.view.View,
+    getBoundsInRoot: () -> androidx.compose.ui.geometry.Rect?,
+    onTap: () -> Unit,
+    onLongPressOnly: () -> Unit,
+    onDragStart: (HomeItemEntity, Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
+): Modifier = this.pointerInput(item.id, isEditMode) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val downPos = down.position
+        val slop = viewConfiguration.touchSlop
+        val longPressMs = 370L
+        var movedDistance = 0f
+        var draggingStarted = false
+        var releasedEarly = false
+
+        val rectAtDown = getBoundsInRoot()
+        val fallbackTopLeft = rectAtDown?.topLeft ?: Offset.Zero
+
+        fun toRoot(localPos: Offset): Offset {
+            val latest = getBoundsInRoot()?.topLeft ?: fallbackTopLeft
+            return latest + localPos
+        }
+
+        if (isEditMode) {
+            // In edit mode: moving past slop drags immediately; pure long press opens Quick Action menu
+            val timedOut = withTimeoutOrNull(longPressMs) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        releasedEarly = true
+                        break
+                    }
+                    if ((change.position - downPos).getDistance() > slop) {
+                        draggingStarted = true
+                        change.consume()
+                        Haptics.perform(view, Haptics.Type.TAP, hapticStrength)
+                        onDragStart(item, toRoot(change.position))
+                        break
+                    }
+                }
+                true
+            }
+            if (!draggingStarted && !releasedEarly && timedOut == null) {
+                Haptics.perform(view, Haptics.Type.LONG_PRESS, hapticStrength)
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        onLongPressOnly()
+                        return@awaitEachGesture
+                    }
+                    if ((change.position - downPos).getDistance() > slop) {
+                        draggingStarted = true
+                        change.consume()
+                        onDragStart(item, toRoot(change.position))
+                        break
+                    }
+                }
+            } else if (!draggingStarted) {
+                return@awaitEachGesture
+            }
+        } else {
+            val preLongPress = withTimeoutOrNull(longPressMs) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        releasedEarly = true
+                        return@withTimeoutOrNull "RELEASED"
+                    }
+                    movedDistance = (change.position - downPos).getDistance()
+                    if (movedDistance > slop) {
+                        // Fast swipe/scroll before long press: yield cleanly to HorizontalPager / vertical swipe
+                        return@withTimeoutOrNull "SWIPED"
+                    }
+                }
+                "RELEASED"
+            }
+
+            if (preLongPress == "SWIPED") return@awaitEachGesture
+            if (releasedEarly || preLongPress == "RELEASED") {
+                if (movedDistance <= slop) {
+                    Haptics.perform(view, Haptics.Type.TAP, hapticStrength)
+                    onTap()
+                }
+                return@awaitEachGesture
+            }
+
+            // Long press triggered -> subtle haptic pulse
+            Haptics.perform(view, Haptics.Type.LONG_PRESS, hapticStrength)
+
+            // Wait up to 200ms while held to detect immediate drag after long-press
+            val postLongPress = withTimeoutOrNull(200L) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        return@withTimeoutOrNull "LIFTED"
+                    }
+                    if ((change.position - downPos).getDistance() > slop) {
+                        draggingStarted = true
+                        change.consume()
+                        onDragStart(item, toRoot(change.position))
+                        return@withTimeoutOrNull "DRAG"
+                    }
+                }
+            }
+
+            if (postLongPress == "LIFTED") {
+                onLongPressOnly()
+                return@awaitEachGesture
+            } else if (postLongPress == null) {
+                // Held stationary without dragging -> pop up centered App + Side Menu!
+                onLongPressOnly()
+                // If user still decides to drag strongly before lifting finger, convert smoothly to drag
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        return@awaitEachGesture
+                    }
+                    if ((change.position - downPos).getDistance() > slop * 1.85f) {
+                        draggingStarted = true
+                        change.consume()
+                        onDragStart(item, toRoot(change.position))
+                        break
+                    }
+                }
+            }
+        }
+
+        if (draggingStarted) {
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                    if (change == null || !change.pressed) {
+                        onDragEnd()
+                        break
+                    }
+                    val delta = change.positionChange()
+                    change.consume()
+                    if (delta != Offset.Zero) {
+                        onDragMove(delta)
+                    }
+                }
+            } catch (_: Throwable) {
+                onDragCancel()
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -117,20 +336,30 @@ fun HomeScreen(
     isWidgetGalleryOpen: Boolean,
     isPageOverviewOpen: Boolean,
     quickActionItem: HomeItemEntity?,
+    editingAppItem: HomeItemEntity? = null,
+    showCustomizeSheet: Boolean = false,
     recentSearches: List<String>,
     onNotesChange: (String) -> Unit,
-    onLaunchApp: (InstalledApp, Rect?) -> Unit,
-    onLaunchHomeItem: (HomeItemEntity, Rect?) -> Unit,
+    onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit,
+    onLaunchHomeItem: (HomeItemEntity, android.graphics.Rect?) -> Unit,
     onRequestSetDefaultLauncher: () -> Unit,
     onSetEditMode: (Boolean) -> Unit,
     onOpenFolder: (Long?) -> Unit,
     onRenameFolder: (FolderEntity, String) -> Unit,
     onMoveOutFolder: (HomeItemEntity) -> Unit,
     onRemoveHomeItem: (HomeItemEntity) -> Unit,
+    onSwapItems: (HomeItemEntity, HomeItemEntity) -> Unit,
+    onReorderOrMoveItem: (HomeItemEntity, HomeItemEntity, Boolean) -> Unit = { s, t, _ -> onSwapItems(s, t) },
+    onMoveItemToPageEnd: (HomeItemEntity, Int) -> Unit = { _, _ -> },
+    onAddToFolder: (HomeItemEntity, Long) -> Unit,
+    onCreateFolder: (HomeItemEntity, HomeItemEntity) -> Unit,
+    onUpdateAppearance: ((ThemeSnapshot) -> ThemeSnapshot) -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSetWidgetGalleryOpen: (Boolean) -> Unit,
     onSetPageOverviewOpen: (Boolean) -> Unit,
     onSetQuickActionItem: (HomeItemEntity?) -> Unit,
+    onSetEditingAppItem: (HomeItemEntity?) -> Unit = {},
+    onSetShowCustomizeSheet: (Boolean) -> Unit = {},
     onAddBuiltInWidget: (String, Int, Int, Int) -> Unit,
     onTogglePageVisibility: (PageEntity) -> Unit,
     onAddPage: () -> Unit,
@@ -144,25 +373,197 @@ fun HomeScreen(
     onShareApp: (String, String) -> Unit,
     onPinGlassShortcut: (HomeItemEntity, String) -> Unit,
     onLaunchShortcut: (android.content.pm.ShortcutInfo) -> Unit,
-    getAppShortcuts: (String) -> List<android.content.pm.ShortcutInfo>
+    getAppShortcuts: (String) -> List<android.content.pm.ShortcutInfo>,
+    onCustomizeAppItem: (HomeItemEntity, String?, IconStyle?, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    renderQuickActionOverlayInternally: Boolean = false
 ) {
     val context = LocalContext.current
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     var defaultBannerDismissed by rememberSaveable { mutableStateOf(false) }
     var startupPopupDismissed by rememberSaveable { mutableStateOf(false) }
 
-    val visiblePages = pages.filter { !it.hidden }.ifEmpty { listOf(PageEntity(0)) }
+    // Home entrance + swipe up/down bounce animations
+    var homeAppeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { homeAppeared = true }
+    val entranceScale by animateFloatAsState(
+        targetValue = if (homeAppeared) 1f else 0.96f,
+        animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
+        label = "home_entrance_scale"
+    )
+    val entranceAlpha by animateFloatAsState(
+        targetValue = if (homeAppeared) 1f else 0f,
+        animationSpec = tween(220),
+        label = "home_entrance_alpha"
+    )
+    var rawVerticalPull by remember { mutableFloatStateOf(0f) }
+    val smoothVerticalPull by animateFloatAsState(
+        targetValue = rawVerticalPull,
+        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
+        label = "home_swipe_pull"
+    )
+    val swipeBounceNudge = remember { Animatable(0f) }
+
+    val visiblePages = remember(pages) {
+        pages.filter { !it.hidden }.ifEmpty { listOf(PageEntity(0)) }
+    }
     val totalPagerPages = visiblePages.size + if (snapshot.showAppLibrary) 1 else 0
     val pagerState = rememberPagerState(pageCount = { totalPagerPages })
 
-    val dockItems = homeItems.filter { it.isDock }
-    val gridItems = homeItems.filter { !it.isDock && it.parentFolderId == null }
+    // Memoize lookups so scrolling & dragging run at 60/120fps without allocations
+    val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
+    val foldersById = remember(folders) { folders.associateBy { it.id } }
+    val dockItems = remember(homeItems) { homeItems.filter { it.isDock } }
+    val gridItemsByPage = remember(homeItems) {
+        homeItems
+            .filter { !it.isDock && (it.type == "FOLDER" || it.parentFolderId == null) }
+            .groupBy { it.pageIndex }
+    }
+    val folderChildrenMap = remember(homeItems) {
+        homeItems
+            .filter { it.type != "FOLDER" && it.parentFolderId != null }
+            .groupBy { it.parentFolderId!! }
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Keep jiggle animation inside State<Float> read only during draw/graphicsLayer pass (zero per-frame recomposition!)
+    val jiggleState: State<Float> = if (isEditMode && !snapshot.reduceMotion) {
+        val jiggleTransition = rememberInfiniteTransition(label = "home_jiggle")
+        jiggleTransition.animateFloat(
+            initialValue = -1.7f,
+            targetValue = 1.7f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 155, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "jiggle_angle_shared"
+        )
+    } else {
+        rememberUpdatedState(0f)
+    }
+
+    // Drag & Drop State (works smoothly on both Normal Long-Press+Move AND Edit Mode)
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var rootWidthPx by remember { mutableFloatStateOf(1080f) }
+    var draggingItem by remember { mutableStateOf<HomeItemEntity?>(null) }
+    var dragFingerPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    val itemBoundsMap = remember { mutableStateMapOf<Long, androidx.compose.ui.geometry.Rect>() }
+
+    val activePageIndex = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
+    val activePageItems = gridItemsByPage[activePageIndex].orEmpty()
+
+    // Edge page flipping while dragging an app near left or right screen edges
+    val edgeThresholdPx = with(density) { 42.dp.toPx() }
+    val edgeDirection = remember(draggingItem, dragFingerPosInRoot, rootOrigin, rootWidthPx) {
+        if (draggingItem == null || rootWidthPx <= 0f) 0 else {
+            val localX = dragFingerPosInRoot.x - rootOrigin.x
+            when {
+                localX < edgeThresholdPx -> -1
+                localX > rootWidthPx - edgeThresholdPx -> 1
+                else -> 0
+            }
+        }
+    }
+    LaunchedEffect(edgeDirection, draggingItem?.id, pagerState.currentPage) {
+        if (edgeDirection != 0 && draggingItem != null) {
+            delay(460L)
+            val targetPage = (pagerState.currentPage + edgeDirection).coerceIn(0, visiblePages.size - 1)
+            if (targetPage != pagerState.currentPage) {
+                Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                pagerState.animateScrollToPage(targetPage)
+            }
+        }
+    }
+
+    fun findDropTarget(dragged: HomeItemEntity, posInRoot: Offset): DragDropHit? {
+        val candidates = (activePageItems + dockItems).distinctBy { it.id }
+        for (candidate in candidates) {
+            if (candidate.id == dragged.id || candidate.type == "WIDGET") continue
+            val rect = itemBoundsMap[candidate.id] ?: continue
+            if (rect.inflate(16f).contains(posInRoot)) {
+                val moveAction = if (posInRoot.x >= rect.center.x) DragDropAction.MOVE_AFTER else DragDropAction.MOVE_BEFORE
+                return when {
+                    dragged.type == "APP" && candidate.type == "APP" && !candidate.isDock -> {
+                        val dist = hypot(posInRoot.x - rect.center.x, posInRoot.y - rect.center.y)
+                        val folderZoneRadius = minOf(rect.width, rect.height) * 0.23f
+                        if (dist <= folderZoneRadius) {
+                            DragDropHit(candidate, DragDropAction.CREATE_FOLDER)
+                        } else {
+                            DragDropHit(candidate, moveAction)
+                        }
+                    }
+                    dragged.type == "APP" && candidate.type == "FOLDER" -> {
+                        val dist = hypot(posInRoot.x - rect.center.x, posInRoot.y - rect.center.y)
+                        val folderZoneRadius = minOf(rect.width, rect.height) * 0.34f
+                        if (dist <= folderZoneRadius) {
+                            DragDropHit(candidate, DragDropAction.ADD_TO_FOLDER)
+                        } else {
+                            DragDropHit(candidate, moveAction)
+                        }
+                    }
+                    candidate.type == "APP" || candidate.type == "FOLDER" -> {
+                        DragDropHit(candidate, moveAction)
+                    }
+                    else -> null
+                }
+            }
+        }
+        return null
+    }
+
+    fun commitActiveDrop() {
+        val d = draggingItem ?: return
+        val hit = findDropTarget(d, dragFingerPosInRoot)
+        when (hit?.action) {
+            DragDropAction.CREATE_FOLDER -> {
+                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                onCreateFolder(d, hit.target)
+            }
+            DragDropAction.ADD_TO_FOLDER -> {
+                val fid = hit.target.parentFolderId
+                if (fid != null) {
+                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                    onAddToFolder(d, fid)
+                }
+            }
+            DragDropAction.MOVE_BEFORE -> {
+                Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                onReorderOrMoveItem(d, hit.target, false)
+            }
+            DragDropAction.MOVE_AFTER -> {
+                Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                onReorderOrMoveItem(d, hit.target, true)
+            }
+            null -> {
+                val homePageActive = pagerState.currentPage < visiblePages.size
+                if (homePageActive && (d.pageIndex != activePageIndex || d.isDock)) {
+                    Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                    onMoveItemToPageEnd(d, activePageIndex)
+                }
+            }
+        }
+        draggingItem = null
+    }
+
+    val currentDropHit = remember(draggingItem, dragFingerPosInRoot, activePageItems, dockItems) {
+        val d = draggingItem ?: return@remember null
+        findDropTarget(d, dragFingerPosInRoot)
+    }
+
+    val scaleMultiplier = snapshot.iconSizeScale.coerceIn(0.85f, 1.32f)
+    val gridIconDp = (60f * scaleMultiplier).coerceAtMost(74f).dp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootOrigin = coords.positionInRoot()
+                rootWidthPx = coords.size.width.toFloat()
+            }
+    ) {
         GestureDetectorHost(
             onSwipeDownLeft = {
                 if (snapshot.swipeDownNotificationShade) onOpenNotificationShade()
@@ -170,15 +571,40 @@ fun HomeScreen(
             onSwipeDownRight = onOpenControlCenter,
             onSwipeDownCenter = { onSetSearchOpen(true) },
             onSwipeUp = {
-                scope.launch { pagerState.animateScrollToPage(0) }
+                scope.launch {
+                    pagerState.animateScrollToPage(0)
+                    if (!snapshot.reduceMotion) {
+                        swipeBounceNudge.animateTo(-18f, tween(95))
+                        swipeBounceNudge.animateTo(0f, GlassMotion.bouncy(false))
+                    }
+                }
             },
             onDoubleTapEmpty = {
                 if (snapshot.doubleTapToLock) onDoubleTapLock()
             },
             onPinchIn = { onSetEditMode(true) },
-            onLongPressEmpty = { onSetEditMode(!isEditMode) }
+            onLongPressEmpty = { onSetEditMode(!isEditMode) },
+            onVerticalDragDelta = { dy ->
+                if (!snapshot.reduceMotion) {
+                    rawVerticalPull = (dy * 0.30f).coerceIn(-46f, 46f)
+                }
+            },
+            onVerticalDragEnd = {
+                rawVerticalPull = 0f
+            }
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val pullOffset = smoothVerticalPull + swipeBounceNudge.value
+                        val pullScale = (1f - abs(pullOffset) * 0.0007f).coerceIn(0.95f, 1f)
+                        translationY = pullOffset
+                        scaleX = entranceScale * pullScale
+                        scaleY = entranceScale * pullScale
+                        alpha = entranceAlpha
+                    }
+            ) {
                 AnimatedContent(
                     targetState = isEditMode,
                     transitionSpec = {
@@ -190,6 +616,7 @@ fun HomeScreen(
                     if (editing) {
                         EditModeTopBar(
                             onAddWidget = { onSetWidgetGalleryOpen(true) },
+                            onOpenCustomize = { onSetShowCustomizeSheet(true) },
                             onOpenWalls = {
                                 context.startActivity(
                                     Intent(context, MainActivity::class.java).apply {
@@ -198,22 +625,14 @@ fun HomeScreen(
                                     }
                                 )
                             },
-                            onOpenStudio = {
-                                context.startActivity(
-                                    Intent(context, MainActivity::class.java).apply {
-                                        putExtra("route", "settings")
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            },
                             onDone = { onSetEditMode(false) }
                         )
                     } else {
+                        // Positioned right at/around front camera cutout height
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                .padding(top = 6.dp, start = 14.dp, end = 14.dp, bottom = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             DynamicIslandPill(
@@ -235,9 +654,8 @@ fun HomeScreen(
                     }
                 }
 
-                if (!isEditMode) {
-
-                    // One-tap banner to apply GlassOS 18 as phone's true default HOME launcher
+                if (!isEditMode && draggingItem == null) {
+                    // One-tap banner to apply Silence iOS 18 as phone's true default HOME launcher
                     AnimatedVisibility(visible = !isDefaultLauncher && !defaultBannerDismissed) {
                         Row(
                             modifier = Modifier
@@ -251,7 +669,7 @@ fun HomeScreen(
                                 )
                                 .clickable { onRequestSetDefaultLauncher() }
                                 .testTag("apply_default_launcher_banner")
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -289,18 +707,44 @@ fun HomeScreen(
                     }
                 }
 
+                if (isEditMode || draggingItem != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (draggingItem != null) {
+                                when (currentDropHit?.action) {
+                                    DragDropAction.CREATE_FOLDER -> "Drop inside icon to create Folder"
+                                    DragDropAction.ADD_TO_FOLDER -> "Drop to add inside Folder"
+                                    DragDropAction.MOVE_BEFORE -> "Release to move before"
+                                    DragDropAction.MOVE_AFTER -> "Release to move after"
+                                    null -> "Drag onto any slot, edge to switch page, or Dock"
+                                }
+                            } else {
+                                "Drag any icon forward/back or onto folders"
+                            },
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = textStyles.caption2
+                        )
+                    }
+                }
+
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = draggingItem == null,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) { pageIdx ->
                     val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
                     val absOffset = abs(pageOffset).coerceIn(0f, 1f)
-                    val pageScale = if (snapshot.reduceMotion) 1f else 1f - absOffset * 0.06f
-                    val pageAlpha = 1f - absOffset * 0.28f
+                    val pageScale = if (snapshot.reduceMotion) 1f else 1f - absOffset * 0.05f
+                    val pageAlpha = 1f - absOffset * 0.25f
 
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .combinedClickable(
@@ -319,6 +763,10 @@ fun HomeScreen(
                                 alpha = pageAlpha
                             }
                     ) {
+                        val compactPage = maxHeight < 620.dp
+                        val rowSpacing = if (compactPage) 7.dp else 11.dp
+                        val widgetUnitDp = if (compactPage) 58 else 70
+
                         if (snapshot.showAppLibrary && pageIdx == totalPagerPages - 1) {
                             AppLibraryScreen(
                                 installedApps = installedApps,
@@ -329,16 +777,16 @@ fun HomeScreen(
                             )
                         } else {
                             val pageNumber = visiblePages.getOrNull(pageIdx)?.pageIndex ?: 0
-                            val itemsOnPage = gridItems.filter { it.pageIndex == pageNumber }
-                            val foldersOnPage = folders.filter { it.pageIndex == pageNumber }
+                            val itemsOnPage = gridItemsByPage[pageNumber].orEmpty()
 
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(snapshot.gridColumns.coerceIn(3, 6)),
+                                userScrollEnabled = false,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(horizontal = 14.dp),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                contentPadding = PaddingValues(top = 6.dp, bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(rowSpacing),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 items(
@@ -352,11 +800,28 @@ fun HomeScreen(
                                         }
                                     }
                                 ) { item ->
-                                    val jiggle = rememberJiggleAngle(isEditMode, item.id.toInt())
+                                    val jiggleDir = if (item.id % 2L == 0L) 1f else -1f
+                                    val isBeingDragged = draggingItem?.id == item.id
+                                    val isHovered = currentDropHit?.target?.id == item.id
+                                    val targetHoverAction = if (isHovered) currentDropHit?.action else null
+
                                     val editItemScale by animateFloatAsState(
-                                        targetValue = if (isEditMode) 0.94f else 1f,
+                                        targetValue = when (targetHoverAction) {
+                                            DragDropAction.CREATE_FOLDER, DragDropAction.ADD_TO_FOLDER -> 1.13f
+                                            DragDropAction.MOVE_BEFORE, DragDropAction.MOVE_AFTER -> 0.94f
+                                            null -> if (isEditMode) 0.95f else 1f
+                                        },
                                         animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
                                         label = "edit_item_scale_${item.id}"
+                                    )
+                                    val nudgeOffsetPx by animateFloatAsState(
+                                        targetValue = when (targetHoverAction) {
+                                            DragDropAction.MOVE_BEFORE -> with(density) { 10.dp.toPx() }
+                                            DragDropAction.MOVE_AFTER -> with(density) { -10.dp.toPx() }
+                                            else -> 0f
+                                        },
+                                        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+                                        label = "nudge_${item.id}"
                                     )
 
                                     when (item.type) {
@@ -364,7 +829,7 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height((item.spanY.coerceIn(2, 4) * 76).dp)
+                                                    .height((item.spanY.coerceIn(2, 4) * widgetUnitDp).dp)
                                                     .glassPressScale(0.97f)
                                                     .combinedClickable(
                                                         interactionSource = remember { MutableInteractionSource() },
@@ -376,7 +841,7 @@ fun HomeScreen(
                                                         }
                                                     )
                                                     .graphicsLayer {
-                                                        rotationZ = jiggle * 0.4f
+                                                        rotationZ = jiggleState.value * jiggleDir * 0.35f
                                                         scaleX = editItemScale
                                                         scaleY = editItemScale
                                                     }
@@ -410,85 +875,168 @@ fun HomeScreen(
                                         }
 
                                         "FOLDER" -> {
-                                            val folder = foldersOnPage.find { it.id == item.parentFolderId }
+                                            val folder = item.parentFolderId?.let { foldersById[it] }
                                             if (folder != null) {
-                                                val folderItems = homeItems.filter { it.parentFolderId == folder.id }
-                                                FolderMiniIcon(
-                                                    folder = folder,
-                                                    itemsInside = folderItems,
-                                                    iconBitmaps = iconBitmaps,
-                                                    onClick = { onOpenFolder(folder.id) },
-                                                    modifier = Modifier.graphicsLayer {
-                                                        rotationZ = jiggle
-                                                        scaleX = editItemScale
-                                                        scaleY = editItemScale
-                                                    }
-                                                )
+                                                val folderItems = folderChildrenMap[folder.id].orEmpty()
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .onGloballyPositioned { coords ->
+                                                            itemBoundsMap[item.id] = coords.boundsInRoot()
+                                                        }
+                                                        .appItemGestureHandler(
+                                                            item = item,
+                                                            isEditMode = isEditMode,
+                                                            hapticStrength = snapshot.hapticStrength,
+                                                            view = view,
+                                                            getBoundsInRoot = { itemBoundsMap[item.id] },
+                                                            onTap = { onOpenFolder(folder.id) },
+                                                            onLongPressOnly = { onSetEditMode(!isEditMode) },
+                                                            onDragStart = { dragged, startPos ->
+                                                                onSetQuickActionItem(null)
+                                                                draggingItem = dragged
+                                                                dragFingerPosInRoot = startPos
+                                                            },
+                                                            onDragMove = { delta ->
+                                                                dragFingerPosInRoot += delta
+                                                            },
+                                                            onDragEnd = { commitActiveDrop() },
+                                                            onDragCancel = { draggingItem = null }
+                                                        )
+                                                        .graphicsLayer {
+                                                            alpha = if (isBeingDragged) 0.16f else 1f
+                                                            translationX = nudgeOffsetPx
+                                                            rotationZ = jiggleState.value * jiggleDir
+                                                            scaleX = editItemScale
+                                                            scaleY = editItemScale
+                                                        }
+                                                        .let { mod ->
+                                                            if (targetHoverAction == DragDropAction.ADD_TO_FOLDER) {
+                                                                mod.border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(GlassRadii.medium))
+                                                            } else mod
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    FolderMiniIcon(
+                                                        folder = folder,
+                                                        itemsInside = folderItems,
+                                                        iconBitmaps = iconBitmaps,
+                                                        onClick = { onOpenFolder(folder.id) }
+                                                    )
+                                                }
                                             }
                                         }
 
                                         else -> {
-                                            val app = installedApps.find { it.packageName == item.packageName }
+                                            val app = appsByPkg[item.packageName]
                                             val label = item.labelOverride ?: app?.label ?: item.packageName
                                             val bmp = iconBitmaps["${item.packageName}/${item.className}"]
+                                            val imageBitmap = remember(bmp) { bmp?.asImageBitmap() }
                                             val badgeCount = notificationCounts[item.packageName] ?: 0
                                             val labelColor = when (snapshot.iconLabelColorMode) {
                                                 "white" -> Color.White
                                                 "black" -> Color(0xFF111113)
                                                 else -> if (snapshot.dynamicWallpaperLuminance > 0.65f) Color(0xFF111113) else Color.White
                                             }
-                                            var iconRect = remember(item.id) { Rect() }
+                                            var iconRect = remember(item.id) { android.graphics.Rect() }
 
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .glassPressScale()
-                                                    .graphicsLayer {
-                                                        rotationZ = jiggle
-                                                        scaleX = editItemScale
-                                                        scaleY = editItemScale
-                                                    }
-                                                    .onGloballyPositioned { coords ->
-                                                        val b = coords.boundsInWindow()
-                                                        iconRect = Rect(
-                                                            b.left.roundToInt(),
-                                                            b.top.roundToInt(),
-                                                            b.right.roundToInt(),
-                                                            b.bottom.roundToInt()
-                                                        )
-                                                    }
-                                                    .combinedClickable(
-                                                        onClick = {
-                                                            Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
-                                                            onLaunchHomeItem(item, iconRect)
-                                                        },
-                                                        onLongClick = {
-                                                            Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
-                                                            onSetQuickActionItem(item)
+                                            Box(modifier = Modifier.fillMaxWidth()) {
+                                                // Visual insertion bar showing forward/backward placement side
+                                                if (targetHoverAction == DragDropAction.MOVE_BEFORE) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.CenterStart)
+                                                            .width(3.dp)
+                                                            .height(gridIconDp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.White)
+                                                    )
+                                                } else if (targetHoverAction == DragDropAction.MOVE_AFTER) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.CenterEnd)
+                                                            .width(3.dp)
+                                                            .height(gridIconDp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.White)
+                                                    )
+                                                }
+
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .onGloballyPositioned { coords ->
+                                                            itemBoundsMap[item.id] = coords.boundsInRoot()
+                                                            val b = coords.boundsInWindow()
+                                                            iconRect = android.graphics.Rect(
+                                                                b.left.roundToInt(),
+                                                                b.top.roundToInt(),
+                                                                b.right.roundToInt(),
+                                                                b.bottom.roundToInt()
+                                                            )
                                                         }
-                                                    ),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    if (bmp != null) {
+                                                        .glassPressScale()
+                                                        .appItemGestureHandler(
+                                                            item = item,
+                                                            isEditMode = isEditMode,
+                                                            hapticStrength = snapshot.hapticStrength,
+                                                            view = view,
+                                                            getBoundsInRoot = { itemBoundsMap[item.id] },
+                                                            onTap = { onLaunchHomeItem(item, iconRect) },
+                                                            onLongPressOnly = { onSetQuickActionItem(item) },
+                                                            onDragStart = { dragged, startPos ->
+                                                                onSetQuickActionItem(null)
+                                                                draggingItem = dragged
+                                                                dragFingerPosInRoot = startPos
+                                                            },
+                                                            onDragMove = { delta ->
+                                                                dragFingerPosInRoot += delta
+                                                            },
+                                                            onDragEnd = { commitActiveDrop() },
+                                                            onDragCancel = { draggingItem = null }
+                                                        )
+                                                        .graphicsLayer {
+                                                            alpha = if (isBeingDragged) 0.16f else 1f
+                                                            translationX = nudgeOffsetPx
+                                                            rotationZ = jiggleState.value * jiggleDir
+                                                            scaleX = editItemScale
+                                                            scaleY = editItemScale
+                                                        },
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = if (targetHoverAction == DragDropAction.CREATE_FOLDER) {
+                                                            Modifier
+                                                                .clip(RoundedCornerShape(18.dp))
+                                                                .background(Color.White.copy(alpha = 0.25f))
+                                                                .border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(18.dp))
+                                                                .padding(3.dp)
+                                                        } else Modifier
+                                                    ) {
+                                                    if (imageBitmap != null) {
                                                         Image(
-                                                            bitmap = bmp.asImageBitmap(),
+                                                            bitmap = imageBitmap,
                                                             contentDescription = label,
-                                                            modifier = Modifier.size((58f * snapshot.iconSizeScale).dp)
+                                                            modifier = Modifier.size(gridIconDp)
                                                         )
                                                     } else {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size((56f * snapshot.iconSizeScale).dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color.White.copy(alpha = 0.22f)),
+                                                                .size(gridIconDp - 2.dp)
+                                                                .clip(RoundedCornerShape(16.dp))
+                                                                .background(Color(0xFF181920)),
                                                             contentAlignment = Alignment.Center
                                                         ) {
-                                                            Icon(Icons.Rounded.Apps, contentDescription = label, tint = Color.White)
+                                                            Text(
+                                                                text = label.take(1).uppercase(),
+                                                                color = Color.White,
+                                                                style = textStyles.title2
+                                                            )
                                                         }
                                                     }
 
-                                                    if (isEditMode) {
+                                                    if (isEditMode && !isBeingDragged) {
                                                         Box(
                                                             modifier = Modifier
                                                                 .align(Alignment.TopStart)
@@ -500,7 +1048,7 @@ fun HomeScreen(
                                                         ) {
                                                             Icon(Icons.Rounded.Close, contentDescription = "Remove app", tint = Color.Black, modifier = Modifier.size(13.dp))
                                                         }
-                                                    } else if (snapshot.showNotificationDots && badgeCount > 0) {
+                                                    } else if (!isEditMode && snapshot.showNotificationDots && badgeCount > 0) {
                                                         Box(
                                                             modifier = Modifier
                                                                 .align(Alignment.TopEnd)
@@ -515,16 +1063,17 @@ fun HomeScreen(
                                                         }
                                                     }
                                                 }
-                                                if (snapshot.showIconLabels) {
-                                                    Spacer(Modifier.height(4.dp))
-                                                    Text(
-                                                        text = label,
-                                                        color = labelColor,
-                                                        style = textStyles.caption1,
-                                                        maxLines = snapshot.iconLabelLines.coerceIn(1, 2),
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        textAlign = TextAlign.Center
-                                                    )
+                                                    if (snapshot.showIconLabels) {
+                                                        Spacer(Modifier.height(3.dp))
+                                                        Text(
+                                                            text = label,
+                                                            color = labelColor,
+                                                            style = textStyles.caption1,
+                                                            maxLines = snapshot.iconLabelLines.coerceIn(1, 2),
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -572,7 +1121,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Floating Glass Dock
+                // Floating Glass Dock (supports long-press menu AND long-press + drag onto Home Grid or reorder)
                 Dock(
                     dockItems = dockItems,
                     installedApps = installedApps,
@@ -581,13 +1130,132 @@ fun HomeScreen(
                     notificationCounts = notificationCounts,
                     onAppClick = onLaunchHomeItem,
                     onAppLongClick = { onSetQuickActionItem(it) },
-                    onRemoveClick = onRemoveHomeItem
+                    onRemoveClick = onRemoveHomeItem,
+                    draggedItemId = draggingItem?.id,
+                    hoveredTargetId = currentDropHit?.target?.takeIf { it.isDock }?.id,
+                    onItemBoundsChanged = { id, rect -> itemBoundsMap[id] = rect },
+                    onItemDragStart = { dragged, startPos ->
+                        onSetQuickActionItem(null)
+                        draggingItem = dragged
+                        dragFingerPosInRoot = startPos
+                    },
+                    onItemDragMove = { delta -> dragFingerPosInRoot += delta },
+                    onItemDragEnd = { commitActiveDrop() },
+                    onItemDragCancel = { draggingItem = null }
+                )
+            }
+        }
+
+        // Edge page switch indicators when dragging an app
+        if (draggingItem != null) {
+            if (pagerState.currentPage > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 4.dp)
+                        .size(width = 24.dp, height = 96.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (edgeDirection == -1) Color.White.copy(alpha = 0.28f)
+                            else Color.Black.copy(alpha = 0.25f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "Previous page",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            if (pagerState.currentPage < visiblePages.size - 1) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 4.dp)
+                        .size(width = 24.dp, height = 96.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (edgeDirection == 1) Color.White.copy(alpha = 0.28f)
+                            else Color.Black.copy(alpha = 0.25f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Next page",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // Floating Dragged Icon Ghost Layer (graphicsLayer avoids layout measure per frame -> 120fps)
+        val liftedItem = draggingItem
+        if (liftedItem != null) {
+            val iconHalfPx = with(density) { ((gridIconDp + 10.dp) / 2).toPx() }
+            val liftedBmp = iconBitmaps["${liftedItem.packageName}/${liftedItem.className}"]
+            val liftedImg = remember(liftedBmp) { liftedBmp?.asImageBitmap() }
+            val liftedApp = appsByPkg[liftedItem.packageName]
+            val liftedLabel = liftedItem.labelOverride ?: liftedApp?.label ?: liftedItem.packageName
+            Column(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = dragFingerPosInRoot.x - rootOrigin.x - iconHalfPx
+                        translationY = dragFingerPosInRoot.y - rootOrigin.y - iconHalfPx
+                        scaleX = 1.18f
+                        scaleY = 1.18f
+                        alpha = 0.96f
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(gridIconDp + 10.dp)
+                        .shadow(18.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (liftedImg != null) {
+                        Image(
+                            bitmap = liftedImg,
+                            contentDescription = liftedLabel,
+                            modifier = Modifier.size(gridIconDp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(gridIconDp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF1A1B22)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = liftedLabel.take(1).uppercase(),
+                                color = Color.White,
+                                style = textStyles.title2
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = liftedLabel,
+                    color = Color.White,
+                    style = textStyles.caption2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
         }
 
         // Open Folder Modal with AnimatedVisibility
-        val activeFolder = openFolderId?.let { id -> folders.find { it.id == id } }
+        val activeFolder = openFolderId?.let { id -> foldersById[id] }
         AnimatedVisibility(
             visible = activeFolder != null,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.85f),
@@ -596,7 +1264,7 @@ fun HomeScreen(
             if (activeFolder != null) {
                 FolderOverlayModal(
                     folder = activeFolder,
-                    itemsInside = homeItems.filter { it.parentFolderId == activeFolder.id },
+                    itemsInside = folderChildrenMap[activeFolder.id].orEmpty(),
                     installedApps = installedApps,
                     iconBitmaps = iconBitmaps,
                     isEditMode = isEditMode,
@@ -608,77 +1276,105 @@ fun HomeScreen(
             }
         }
 
-        // Quick Action Menu with Blurred Backdrop & Spring Pop-In
-        AnimatedVisibility(
-            visible = quickActionItem != null,
-            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.88f),
-            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.9f)
-        ) {
-            if (quickActionItem != null) {
-                val app = installedApps.find { it.packageName == quickActionItem.packageName }
-                val label = app?.label ?: quickActionItem.packageName
-                val shortcuts = getAppShortcuts(quickActionItem.packageName)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { onSetQuickActionItem(null) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    BlurredBackdropLayer(heavyBlur = true, scrimAlpha = 0.42f, extraBlurDp = 24.dp)
-
-                    Column(
-                        modifier = Modifier
-                            .width(276.dp)
-                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
-                            .clickable(enabled = false) {}
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = Color.White,
-                            style = textStyles.headline,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-                            shortcuts.take(3).forEach { sc ->
-                                QuickActionRow(
-                                    icon = Icons.Rounded.Apps,
-                                    label = sc.shortLabel?.toString() ?: "Shortcut",
-                                    onClick = {
-                                        onLaunchShortcut(sc)
-                                        onSetQuickActionItem(null)
-                                    }
-                                )
-                            }
-                        }
-                        QuickActionRow(Icons.Rounded.Edit, "Edit Home Screen") {
+        // Optional fallback internal Quick Action overlay if caller doesn't hoist above blur layer
+        if (renderQuickActionOverlayInternally) {
+            AnimatedVisibility(
+                visible = quickActionItem != null,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(130))
+            ) {
+                if (quickActionItem != null) {
+                    val app = appsByPkg[quickActionItem.packageName]
+                    val label = quickActionItem.labelOverride ?: app?.label ?: quickActionItem.packageName
+                    QuickActionSpotlightOverlay(
+                        item = quickActionItem,
+                        displayLabel = label,
+                        iconBitmap = iconBitmaps["${quickActionItem.packageName}/${quickActionItem.className}"],
+                        shortcuts = getAppShortcuts(quickActionItem.packageName),
+                        useInternalBlurBackdrop = true,
+                        onLaunchApp = {
+                            onLaunchHomeItem(quickActionItem, null)
+                            onSetQuickActionItem(null)
+                        },
+                        onLaunchShortcut = { sc ->
+                            onLaunchShortcut(sc)
+                            onSetQuickActionItem(null)
+                        },
+                        onRenameAndEditIcon = {
+                            onSetEditingAppItem(quickActionItem)
+                            onSetQuickActionItem(null)
+                        },
+                        onEnterEditMode = {
                             onSetEditMode(true)
                             onSetQuickActionItem(null)
-                        }
-                        QuickActionRow(Icons.Rounded.PushPin, "Add Glass Shortcut to Other Launcher") {
+                        },
+                        onOpenCustomize = {
+                            onSetQuickActionItem(null)
+                            onSetShowCustomizeSheet(true)
+                        },
+                        onPinGlassShortcut = {
                             onPinGlassShortcut(quickActionItem, label)
                             onSetQuickActionItem(null)
-                        }
-                        QuickActionRow(Icons.Rounded.Share, "Share App") {
+                        },
+                        onShareApp = {
                             onShareApp(quickActionItem.packageName, label)
                             onSetQuickActionItem(null)
-                        }
-                        QuickActionRow(Icons.Rounded.Info, "App Info") {
+                        },
+                        onOpenAppInfo = {
                             onOpenAppInfo(quickActionItem.packageName)
                             onSetQuickActionItem(null)
-                        }
-                        QuickActionRow(Icons.Rounded.Close, "Remove from Home") {
+                        },
+                        onRemoveFromHome = {
                             onRemoveHomeItem(quickActionItem)
                             onSetQuickActionItem(null)
-                        }
-                        QuickActionRow(Icons.Rounded.Delete, "Uninstall", tint = Color(0xFFFF453A)) {
+                        },
+                        onUninstall = {
                             onRequestUninstall(quickActionItem.packageName)
                             onSetQuickActionItem(null)
-                        }
-                    }
+                        },
+                        onDismiss = { onSetQuickActionItem(null) }
+                    )
                 }
             }
+        }
+
+        // Per-App Rename & Custom Icon Dialog
+        val activeEditApp = editingAppItem
+        if (activeEditApp != null) {
+            val defaultAppLabel = appsByPkg[activeEditApp.packageName]?.label ?: activeEditApp.packageName
+            val curBmp = iconBitmaps["${activeEditApp.packageName}/${activeEditApp.className}"]
+            EditAppAppearanceDialog(
+                item = activeEditApp,
+                defaultLabel = defaultAppLabel,
+                currentBitmap = curBmp,
+                onSave = { newLabel, styleOverride, customUri, reset ->
+                    onCustomizeAppItem(activeEditApp, newLabel, styleOverride, customUri, reset)
+                    onSetEditingAppItem(null)
+                },
+                onDismiss = { onSetEditingAppItem(null) }
+            )
+        }
+
+        // iPhone iOS 18 Customize Icons Bottom Sheet (Small / Large + Icon Style + Dark Mode)
+        AnimatedVisibility(
+            visible = showCustomizeSheet,
+            enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(150)) + slideOutVertically { it / 2 }
+        ) {
+            HomeCustomizeBottomSheet(
+                snapshot = snapshot,
+                onUpdateAppearance = onUpdateAppearance,
+                onOpenFullStudio = {
+                    onSetShowCustomizeSheet(false)
+                    context.startActivity(
+                        Intent(context, MainActivity::class.java).apply {
+                            putExtra("route", "icons")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                },
+                onDismiss = { onSetShowCustomizeSheet(false) }
+            )
         }
 
         AnimatedVisibility(
@@ -729,7 +1425,7 @@ fun HomeScreen(
 
         AnimatedVisibility(
             visible = !isDefaultLauncher && !startupPopupDismissed && !isEditMode &&
-                openFolderId == null && !isSearchOpen && !isWidgetGalleryOpen && !isPageOverviewOpen,
+                openFolderId == null && !isSearchOpen && !isWidgetGalleryOpen && !isPageOverviewOpen && !showCustomizeSheet,
             enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.90f),
             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f)
         ) {
@@ -742,6 +1438,196 @@ fun HomeScreen(
                 onDismiss = { startupPopupDismissed = true }
             )
         }
+    }
+}
+
+@Composable
+private fun HomeCustomizeBottomSheet(
+    snapshot: ThemeSnapshot,
+    onUpdateAppearance: ((ThemeSnapshot) -> ThemeSnapshot) -> Unit,
+    onOpenFullStudio: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    val isDark = LocalIsDarkTheme.current
+    val accent = snapshot.effectiveAccentColor()
+    val isLargeMode = snapshot.iconSizeScale >= 1.15f && !snapshot.showIconLabels
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.35f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(14.dp)
+                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
+                .clickable(enabled = false) {}
+                .testTag("home_customize_sheet")
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Customize", color = Color.White, style = textStyles.title3)
+                    Text("iOS 18 Icon Size & Look", color = Color.White.copy(alpha = 0.68f), style = textStyles.caption1)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accent)
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Done", color = Color.White, style = textStyles.caption1)
+                }
+            }
+
+            // Small vs Large iPhone-style Size Cards
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SizeChoicePill(
+                    title = "Small",
+                    subtitle = "With app labels",
+                    selected = !isLargeMode,
+                    accent = accent,
+                    modifier = Modifier.weight(1f).testTag("customize_size_small"),
+                    onClick = {
+                        onUpdateAppearance {
+                            it.copy(iconSizeScale = 0.98f, showIconLabels = true)
+                        }
+                    }
+                )
+                SizeChoicePill(
+                    title = "Large",
+                    subtitle = "Bold iOS 18 icons",
+                    selected = isLargeMode,
+                    accent = accent,
+                    modifier = Modifier.weight(1f).testTag("customize_size_large"),
+                    onClick = {
+                        onUpdateAppearance {
+                            it.copy(iconSizeScale = 1.24f, showIconLabels = false)
+                        }
+                    }
+                )
+            }
+
+            // Icon Pack Look Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple("iOS Dark", IconStyle.IOS_DARK, true),
+                    Triple("Glass", IconStyle.LIQUID_GLASS, false),
+                    Triple("Tinted", IconStyle.TINTED_MONO, false),
+                    Triple("Frosted", IconStyle.FROSTED_TILE, false)
+                ).forEach { (label, style, usePack) ->
+                    val selected = snapshot.iconStyle == style && snapshot.useBuiltInIosDarkPack == usePack
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassPressScale(0.95f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) accent else Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                onUpdateAppearance {
+                                    it.copy(iconStyle = style, useBuiltInIosDarkPack = usePack)
+                                }
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(label, color = Color.White, style = textStyles.caption2, maxLines = 1)
+                    }
+                }
+            }
+
+            // Dark/Light + Full Studio Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .glassPressScale(0.96f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable {
+                            val nextMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                            onUpdateAppearance { it.copy(themeMode = nextMode) }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                        contentDescription = null,
+                        tint = if (isDark) accent else Color(0xFFFFD60A),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isDark) "Dark Active" else "Light Active", color = Color.White, style = textStyles.caption1)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .glassPressScale(0.96f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable(onClick = onOpenFullStudio)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("More Options", color = Color.White, style = textStyles.caption1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SizeChoicePill(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(
+        modifier = modifier
+            .glassPressScale(0.96f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f))
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) accent else Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, color = Color.White, style = textStyles.headline)
+        Text(subtitle, color = Color.White.copy(alpha = 0.72f), style = textStyles.caption2)
     }
 }
 
@@ -876,3 +1762,353 @@ private fun StartupDefaultHomePopup(
         }
     }
 }
+
+@Composable
+private fun EditAppAppearanceDialog(
+    item: HomeItemEntity,
+    defaultLabel: String,
+    currentBitmap: Bitmap?,
+    onSave: (customLabel: String?, styleOverride: IconStyle?, customImageUri: Uri?, resetToDefault: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    val snapshot = LocalThemeSnapshot.current
+    val accent = snapshot.effectiveAccentColor()
+    var labelInput by remember(item.id) { mutableStateOf(item.labelOverride ?: defaultLabel) }
+    var selectedStyle by remember(item.id) { mutableStateOf<IconStyle?>(null) }
+    var pickedPhotoUri by remember(item.id) { mutableStateOf<Uri?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) pickedPhotoUri = uri
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(onClick = onDismiss)
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
+                .clickable(enabled = false) {}
+                .padding(18.dp)
+                .testTag("edit_app_appearance_dialog"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Edit App Name & Icon", color = Color.White, style = textStyles.title3)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val previewImg = remember(currentBitmap) { currentBitmap?.asImageBitmap() }
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF181920)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (pickedPhotoUri != null) {
+                        AsyncImage(
+                            model = pickedPhotoUri,
+                            contentDescription = "Custom icon",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (previewImg != null) {
+                        Image(
+                            bitmap = previewImg,
+                            contentDescription = labelInput,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(defaultLabel.take(1).uppercase(), color = Color.White, style = textStyles.title2)
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (pickedPhotoUri != null) "Photo Selected" else "Choose Icon Photo")
+                }
+            }
+
+            OutlinedTextField(
+                value = labelInput,
+                onValueChange = { labelInput = it },
+                label = { Text("Home Screen App Name") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_app_name_input")
+            )
+
+            Text("Icon Style Override", color = Color.White.copy(alpha = 0.85f), style = textStyles.caption1)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val styleChoices: List<Pair<IconStyle?, String>> = listOf(
+                    null to "Theme Default",
+                    IconStyle.IOS_DARK to "iOS Dark",
+                    IconStyle.LIQUID_GLASS to "Liquid Glass",
+                    IconStyle.FROSTED_TILE to "Frosted",
+                    IconStyle.TINTED_MONO to "Mono",
+                    IconStyle.ORIGINAL to "Original"
+                )
+                styleChoices.forEach { (st, title) ->
+                    val active = selectedStyle == st
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) accent else Color.White.copy(alpha = 0.14f))
+                            .clickable { selectedStyle = st }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(title, color = Color.White, style = textStyles.caption2)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(
+                    onClick = { onSave(null, null, null, true) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Reset", color = Color(0xFFFF453A))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancel", color = Color.White)
+                }
+                Button(
+                    onClick = {
+                        val finalLabel = if (labelInput.trim() == defaultLabel.trim()) null else labelInput.trim()
+                        onSave(finalLabel, selectedStyle, pickedPhotoUri, false)
+                    },
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .testTag("edit_app_save_button")
+                ) {
+                    Text("Save")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QuickActionSpotlightOverlay(
+    item: HomeItemEntity,
+    displayLabel: String,
+    iconBitmap: Bitmap?,
+    shortcuts: List<android.content.pm.ShortcutInfo>,
+    useInternalBlurBackdrop: Boolean,
+    onLaunchApp: () -> Unit,
+    onLaunchShortcut: (android.content.pm.ShortcutInfo) -> Unit,
+    onRenameAndEditIcon: () -> Unit,
+    onEnterEditMode: () -> Unit,
+    onOpenCustomize: () -> Unit,
+    onPinGlassShortcut: () -> Unit,
+    onShareApp: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onRemoveFromHome: () -> Unit,
+    onUninstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
+    val spotlightImage = remember(iconBitmap) { iconBitmap?.asImageBitmap() }
+
+    var animateOpen by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id) { animateOpen = true }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .testTag("quick_action_spotlight_overlay"),
+        contentAlignment = Alignment.Center
+    ) {
+        if (useInternalBlurBackdrop) {
+            BlurredBackdropLayer(heavyBlur = true, scrimAlpha = 0.58f, extraBlurDp = 28.dp)
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.44f))
+            )
+        }
+
+        val appTileWidth = 96.dp
+        val menuWidth = (maxWidth - appTileWidth - 48.dp).coerceIn(190.dp, 242.dp)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Centered App Icon Spotlight Tile
+            AnimatedVisibility(
+                visible = animateOpen,
+                enter = fadeIn(tween(160)) + scaleIn(
+                    initialScale = 0.72f,
+                    animationSpec = GlassMotion.bouncy(snapshot.reduceMotion)
+                ),
+                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(appTileWidth)
+                        .glassPressScale(0.94f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onLaunchApp
+                        )
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(78.dp)
+                            .shadow(22.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (spotlightImage != null) {
+                            Image(
+                                bitmap = spotlightImage,
+                                contentDescription = displayLabel,
+                                modifier = Modifier.size(76.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF1A1B22)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = displayLabel.take(1).uppercase(),
+                                    color = Color.White,
+                                    style = textStyles.largeTitle
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = displayLabel,
+                        color = Color.White,
+                        style = textStyles.headline,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "Open",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = textStyles.caption2
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            // Animated Side Menu emerging cleanly from the side of the app icon
+            AnimatedVisibility(
+                visible = animateOpen,
+                enter = fadeIn(tween(180)) +
+                    slideInHorizontally(
+                        initialOffsetX = { -it / 3 },
+                        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion)
+                    ) +
+                    scaleIn(
+                        initialScale = 0.78f,
+                        transformOrigin = TransformOrigin(0f, 0.5f),
+                        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion)
+                    ),
+                exit = fadeOut(tween(120)) + slideOutHorizontally(targetOffsetX = { -it / 4 })
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(menuWidth)
+                        .heightIn(max = 460.dp)
+                        .shadow(24.dp, RoundedCornerShape(GlassRadii.xlarge), ambientColor = Color.Black, spotColor = Color.Black)
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(GlassRadii.xlarge))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp, horizontal = 8.dp)
+                        .testTag("quick_action_side_menu"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1 && shortcuts.isNotEmpty()) {
+                        shortcuts.take(2).forEach { sc ->
+                            QuickActionRow(
+                                icon = Icons.Rounded.Apps,
+                                label = sc.shortLabel?.toString() ?: "Shortcut",
+                                onClick = { onLaunchShortcut(sc) }
+                            )
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
+
+                    QuickActionRow(Icons.Rounded.Edit, "Rename & Icon", onClick = onRenameAndEditIcon)
+                    QuickActionRow(Icons.Rounded.Edit, "Edit Home Screen", onClick = onEnterEditMode)
+                    QuickActionRow(Icons.Rounded.Tune, "Customize Size", onClick = onOpenCustomize)
+                    QuickActionRow(Icons.Rounded.PushPin, "Pin Shortcut", onClick = onPinGlassShortcut)
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+
+                    QuickActionRow(Icons.Rounded.Share, "Share App", onClick = onShareApp)
+                    QuickActionRow(Icons.Rounded.Info, "App Info", onClick = onOpenAppInfo)
+                    QuickActionRow(Icons.Rounded.Close, "Remove App", onClick = onRemoveFromHome)
+                    QuickActionRow(Icons.Rounded.Delete, "Uninstall", tint = Color(0xFFFF453A), onClick = onUninstall)
+                }
+            }
+        }
+    }
+}
+

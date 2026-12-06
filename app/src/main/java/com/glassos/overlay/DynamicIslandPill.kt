@@ -87,19 +87,19 @@ fun DynamicIslandPill(
 
     val scaleFactor = snapshot.dynamicIslandScale.coerceIn(0.75f, 1.35f)
     val pillWidth by animateDpAsState(
-        targetValue = if (expanded) 334.dp else (164f * scaleFactor).dp,
+        targetValue = if (expanded) 338.dp else (184f * scaleFactor).dp,
         animationSpec = if (snapshot.reduceMotion) tween(GlassMotion.REDUCE_MOTION_MS)
-        else spring(dampingRatio = 0.68f, stiffness = 360f),
+        else spring(dampingRatio = 0.68f, stiffness = 380f),
         label = "island_width"
     )
     val pillHeight by animateDpAsState(
-        targetValue = if (expanded) 138.dp else (34f * scaleFactor).dp,
+        targetValue = if (expanded) 136.dp else (30f * scaleFactor).dp,
         animationSpec = if (snapshot.reduceMotion) tween(GlassMotion.REDUCE_MOTION_MS)
-        else spring(dampingRatio = 0.70f, stiffness = 350f),
+        else spring(dampingRatio = 0.72f, stiffness = 360f),
         label = "island_height"
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (expanded) 34.dp else 20.dp,
+        targetValue = if (expanded) 34.dp else 18.dp,
         animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
         label = "island_corner"
     )
@@ -124,7 +124,7 @@ fun DynamicIslandPill(
         label = "bar3"
     )
     val glowPulse by transition.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.60f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "glow_pulse"
@@ -143,13 +143,13 @@ fun DynamicIslandPill(
                 accentTint = if (expanded) accent.copy(alpha = 0.25f) else null,
                 useLiveBlur = false
             )
-            .background(Color(0xD8080A10), RoundedCornerShape(cornerRadius))
+            .background(Color(0xEE040509), RoundedCornerShape(cornerRadius))
             .clickable {
                 Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
                 expanded = !expanded
             }
             .testTag("dynamic_island_pill")
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
@@ -169,25 +169,34 @@ fun DynamicIslandPill(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // Sleek optical front-camera cutout ring integrated with status glow
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(14.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    (if (batteryInfo.charging) Color(0xFF30D158) else accent)
-                                        .copy(alpha = if (snapshot.reduceMotion) 0.9f else glowPulse)
-                                )
-                        )
+                                .background(Color(0xFF0E1626)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        (if (batteryInfo.charging) Color(0xFF30D158) else Color(0xFF1F4D8F))
+                                            .copy(alpha = if (snapshot.reduceMotion) 0.9f else glowPulse)
+                                    )
+                            )
+                        }
                         Text(
                             text = latestNotif?.title?.take(12) ?: if (isLockedMode) "Locked" else "Silence iOS",
                             color = Color.White,
-                            style = textStyles.caption1,
+                            style = textStyles.caption2,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Live Equalizer / Activity Waveform
+                    // Live Equalizer / Activity Waveform beside camera
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -199,7 +208,7 @@ fun DynamicIslandPill(
                         WaveBar(b2, accent)
                         WaveBar(b3, Color(0xFF30D158))
                         Spacer(Modifier.width(4.dp))
-                        Text("${batteryInfo.percent}%", color = Color.White.copy(alpha = 0.85f), style = textStyles.caption2)
+                        Text("${batteryInfo.percent}%", color = Color.White.copy(alpha = 0.88f), style = textStyles.caption2)
                     }
                 }
             } else {

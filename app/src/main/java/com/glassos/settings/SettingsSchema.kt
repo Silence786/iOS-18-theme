@@ -12,7 +12,7 @@ import com.glassos.glass.ThemeMode
 import com.glassos.glass.ThemeSnapshot
 
 enum class SettingsCategory(val title: String, val subtitle: String, val iconHex: Long) {
-    APPEARANCE("Appearance", "Glass material, blur, refraction, typography", 0xFF0A84FF),
+    APPEARANCE("Appearance", "Glass material, blur, refraction, typography", 0xFF3A3F52),
     HOME("Home Screen", "Grid, dock, labels, folders, gestures", 0xFF30D158),
     ICONS("Icons", "Squircle, liquid glass style, alternate icon", 0xFFBF5AF2),
     WALLPAPER("Wallpaper", "Sources, API keys, auto-change, live shader", 0xFFFF375F),

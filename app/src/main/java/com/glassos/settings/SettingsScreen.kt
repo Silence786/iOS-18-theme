@@ -1,11 +1,20 @@
 package com.glassos.settings
 
 import android.content.Intent
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,6 +85,7 @@ import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
 import com.glassos.glass.ThemeMode
 import com.glassos.glass.ThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
 import com.glassos.util.Perf
@@ -196,7 +207,17 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        if (selectedCategory == null && searchQuery.isBlank()) {
+        val showingRoot = selectedCategory == null && searchQuery.isBlank()
+        AnimatedContent(
+            targetState = showingRoot,
+            transitionSpec = {
+                val toDetail = !targetState
+                (slideInHorizontally(tween(240)) { w -> if (toDetail) w / 4 else -w / 4 } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(180)) { w -> if (toDetail) -w / 5 else w / 5 } + fadeOut(tween(150)))
+            },
+            label = "settings_nav_transition"
+        ) { isRoot ->
+        if (isRoot) {
             // Root Settings List with Persistent Permission Health Card
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -255,6 +276,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .glassPressScale(0.98f)
                             .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
                             .clickable { selectedCategory = cat }
                             .testTag("settings_cat_${cat.name.lowercase()}")
@@ -387,6 +409,7 @@ fun SettingsScreen(
                 item { Spacer(Modifier.height(90.dp)) }
             }
         }
+        }
     }
 
     if (showAltIconDialog) {
@@ -517,45 +540,76 @@ fun SettingsScreen(
 @Composable
 private fun LiveGlassPreviewPane(snapshot: ThemeSnapshot) {
     val textStyles = LocalGlassTextStyles.current
+    val previewBlurDp = (snapshot.blurRadiusDp * 0.45f).coerceIn(0f, 32f).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(126.dp)
+            .height(132.dp)
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF0A1432), snapshot.effectiveAccentColor(), Color(0xFFBF5AF2))
-                )
-            )
-            .padding(14.dp)
+            .background(Color(0xFF0A0B0E))
     ) {
-        Row(
+        // Blurred backdrop layer inside preview so blur slider updates visibly
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .let { mod ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !snapshot.reduceTransparency && previewBlurDp > 0.dp) {
+                        mod.blur(previewBlurDp)
+                    } else mod
+                }
         ) {
-            Column {
-                Text("Live Liquid Glass Preview", color = Color.White, style = textStyles.headline)
-                Text(
-                    "Preset: ${snapshot.glassPreset.label} · Blur ${snapshot.blurRadiusDp.toInt()}dp",
-                    color = Color.White.copy(alpha = 0.78f),
-                    style = textStyles.caption1
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        listOf(Color(0xFF090A0D), Color(0xFF1A1C24), Color(0xFF282B36))
+                    )
+                )
+                drawCircle(
+                    color = snapshot.effectiveAccentColor().copy(alpha = 0.72f),
+                    radius = size.minDimension * 0.48f,
+                    center = Offset(size.width * 0.25f, size.height * 0.38f)
+                )
+                drawCircle(
+                    color = Color(0xFF636366).copy(alpha = 0.65f),
+                    radius = size.minDimension * 0.36f,
+                    center = Offset(size.width * 0.78f, size.height * 0.68f)
                 )
             }
-            Box(
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+        ) {
+            Row(
                 modifier = Modifier
-                    .size(46.dp)
-                    .liquidGlass(
-                        cornerRadius = 14.dp,
-                        tintLevel = GlassTintLevel.THICK,
-                        accentTint = snapshot.effectiveAccentColor()
-                    ),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("18", color = Color.White, style = textStyles.title3)
+                Column {
+                    Text("Live Liquid Glass Preview", color = Color.White, style = textStyles.headline)
+                    Text(
+                        "Preset: ${snapshot.glassPreset.label} · Blur ${snapshot.blurRadiusDp.toInt()}dp",
+                        color = Color.White.copy(alpha = 0.80f),
+                        style = textStyles.caption1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .liquidGlass(
+                            cornerRadius = 14.dp,
+                            tintLevel = GlassTintLevel.THICK,
+                            accentTint = snapshot.effectiveAccentColor()
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("18", color = Color.White, style = textStyles.title3)
+                }
             }
         }
     }
@@ -665,12 +719,26 @@ private fun ThemesManagementPanel(
     onShowQr: () -> Unit
 ) {
     val textStyles = LocalGlassTextStyles.current
+    val snapshot = LocalThemeSnapshot.current
+    val accent = snapshot.effectiveAccentColor()
+    var guideStep by remember { mutableIntStateOf(0) }
+    val guideSteps = remember {
+        listOf(
+            "Step 1 · Required File Format (.glasstheme or .json)" to
+                "Custom themes use a .glasstheme ZIP archive containing 'theme.json' inside (or a standalone .json ThemePackage file).\n\nInside theme.json:\n• snapshot: glass blur, tint, fonts, dock & grid settings\n• iconOverridesJson: custom icon styles per package\n• wallpaperDataBase64: optional embedded wallpaper",
+            "Step 2 · Creating or Preparing Your File" to
+                "Tap 'Export' above to create a working MyTheme.glasstheme template file with theme.json already packaged inside.\n\nIf importing a theme downloaded from a friend or website, keep it as .glasstheme (ZIP with theme.json inside) or .json in your Downloads folder.",
+            "Step 3 · Import & Apply Live" to
+                "Tap 'Import Now' below to open the file picker, select your .glasstheme or .json file, and Silence iOS 18 will apply colors, blur, glass material, and icon overrides immediately with zero restart."
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Save & Share Themes", color = Color.White, style = textStyles.title3)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -689,11 +757,84 @@ private fun ThemesManagementPanel(
                 Spacer(Modifier.width(4.dp))
                 Text("Export")
             }
-            Button(onClick = onImportTheme, modifier = Modifier.weight(1f)) {
+            Button(onClick = onImportTheme, modifier = Modifier.weight(1f).testTag("import_theme_button")) {
                 Text("Import")
             }
             IconButton(onClick = onShowQr) {
                 Icon(Icons.Rounded.QrCode2, contentDescription = "QR Share", tint = Color.White)
+            }
+        }
+
+        // Interactive Custom Theme Import Step-by-Step Guide with Next button
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                .padding(14.dp)
+                .testTag("theme_import_guide_card"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Custom Theme Import Guide", color = Color.White, style = textStyles.headline)
+                Text("${guideStep + 1} / ${guideSteps.size}", color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                guideSteps.indices.forEach { idx ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(if (idx <= guideStep) accent else Color.White.copy(alpha = 0.22f))
+                    )
+                }
+            }
+
+            AnimatedContent(
+                targetState = guideStep,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "theme_import_guide_step"
+            ) { stepIdx ->
+                val (stepTitle, stepBody) = guideSteps[stepIdx]
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stepTitle, color = Color.White, style = textStyles.subhead)
+                    Text(stepBody, color = Color.White.copy(alpha = 0.84f), style = textStyles.caption1)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (guideStep > 0) {
+                    TextButton(
+                        onClick = { guideStep-- },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Back", color = Color.White)
+                    }
+                }
+                Button(
+                    onClick = {
+                        if (guideStep < guideSteps.lastIndex) {
+                            guideStep++
+                        } else {
+                            onImportTheme()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("theme_guide_next_button")
+                ) {
+                    Text(if (guideStep < guideSteps.lastIndex) "Next" else "Import Now")
+                }
             }
         }
 
@@ -915,7 +1056,7 @@ private fun AlternateAppIconDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(label)
-                        if (currentAlias == key) Text("Active", color = Color(0xFF0A84FF))
+                        if (currentAlias == key) Text("Active", color = Color(0xFF30D158))
                     }
                 }
             }

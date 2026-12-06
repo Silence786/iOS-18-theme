@@ -1,5 +1,7 @@
 package com.glassos.overlay
 
+import android.graphics.Bitmap
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,17 +27,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -87,6 +93,20 @@ fun LockScreenStudioScreen(
     )
 
     val selectedItem = wallpaperRepository.curatedWallpapers[wallIdx % wallpaperRepository.curatedWallpapers.size]
+    var compatBlurredPreview by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(selectedItem.id, depthBlur) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && depthBlur > 0.5f) {
+            kotlinx.coroutines.delay(50)
+            compatBlurredPreview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val src = wallpaperRepository.renderProceduralBitmap(selectedItem)
+                com.glassos.glass.GlassFallback.fastBlur(src, depthBlur.toInt().coerceAtLeast(1), downsample = 3)
+            }
+        } else {
+            compatBlurredPreview = null
+        }
+    }
+
     val dateStr = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()).format(Date())
     val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
     val clockColor = Color(snapshot.lockClockColorHex)
@@ -126,23 +146,38 @@ fun LockScreenStudioScreen(
                     .aspectRatio(0.48f)
                     .liquidGlass(cornerRadius = 34.dp, tintLevel = GlassTintLevel.ULTRA_THIN, useLiveBlur = false)
             ) {
-                if (selectedItem.drawableResId != 0) {
+                val previewModifier = Modifier
+                    .fillMaxSize()
+                    .let { mod ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && depthBlur > 0.5f) {
+                            mod.blur((depthBlur * 0.65f).dp)
+                        } else mod
+                    }
+
+                val compatBmp = compatBlurredPreview
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && compatBmp != null && depthBlur > 0.5f) {
+                    val imgBmp = remember(compatBmp) { compatBmp.asImageBitmap() }
                     Image(
-                        painter = painterResource(id = selectedItem.drawableResId),
+                        bitmap = imgBmp,
                         contentDescription = selectedItem.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else if (selectedItem.drawableResId != 0) {
+                    Image(
+                        painter = painterResource(id = selectedItem.drawableResId),
+                        contentDescription = selectedItem.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = previewModifier
+                    )
                 } else {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    selectedItem.paletteColors.map { Color(it) }
-                                        .ifEmpty { listOf(Color(0xFF0A1026), Color(0xFF0A84FF)) }
-                                )
+                        modifier = previewModifier.background(
+                            Brush.linearGradient(
+                                selectedItem.paletteColors.map { Color(it) }
+                                    .ifEmpty { listOf(Color(0xFF0A0B0F), Color(0xFF282B36)) }
                             )
+                        )
                     )
                 }
                 Column(

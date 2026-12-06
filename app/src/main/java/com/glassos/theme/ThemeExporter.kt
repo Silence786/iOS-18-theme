@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import androidx.core.content.FileProvider
 import com.glassos.data.IconOverrideDao
+import com.glassos.data.IconOverrideEntity
 import com.glassos.data.SettingsStore
 import com.glassos.util.Logger
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +54,13 @@ class ThemeExporter(
 
         val wallpaperB64 = wallpaperBitmap?.let { bmp ->
             val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, baos)
+            val fmt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            bmp.compress(fmt, 82, baos)
             Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         }
 
@@ -89,22 +97,38 @@ class ThemeExporter(
         try {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: return@withContext Result.failure(IllegalStateException("Cannot open theme file"))
+            val rawBytes = stream.use { it.readBytes() }
             var themeJson: String? = null
-            stream.use { raw ->
-                val bis = BufferedInputStream(raw)
-                ZipInputStream(bis).use { zis ->
+
+            // Check ZIP magic header ('PK') for .glasstheme archive, otherwise parse raw JSON directly
+            val isZip = rawBytes.size >= 2 && rawBytes[0] == 0x50.toByte() && rawBytes[1] == 0x4B.toByte()
+            if (isZip) {
+                ZipInputStream(BufferedInputStream(rawBytes.inputStream())).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
-                        if (entry.name == "theme.json") {
+                        if (entry.name.equals("theme.json", ignoreCase = true) || entry.name.endsWith(".json", ignoreCase = true)) {
                             themeJson = zis.readBytes().toString(Charsets.UTF_8)
                             break
                         }
                         entry = zis.nextEntry
                     }
                 }
+            } else {
+                themeJson = rawBytes.toString(Charsets.UTF_8).trim()
             }
-            val parsed = themeJson?.let { json.decodeFromString<ThemePackage>(it) }
-                ?: return@withContext Result.failure(IllegalArgumentException("Invalid .glasstheme archive"))
+
+            val parsed = themeJson?.let { raw ->
+                runCatching { json.decodeFromString<ThemePackage>(raw) }.getOrNull()
+                    ?: runCatching {
+                        val snap = json.decodeFromString<com.glassos.glass.ThemeSnapshot>(raw)
+                        ThemePackage(
+                            id = UUID.randomUUID().toString(),
+                            name = "Imported JSON Theme",
+                            snapshot = snap
+                        )
+                    }.getOrNull()
+            } ?: return@withContext Result.failure(IllegalArgumentException("Invalid .glasstheme or .json theme file"))
+
             val cur = settingsStore.snapshot.value
             settingsStore.replaceSnapshot(
                 parsed.snapshot.copy(
@@ -112,6 +136,24 @@ class ThemeExporter(
                     appLanguageTag = cur.appLanguageTag
                 )
             )
+            parsed.iconOverridesJson?.takeIf { it.isNotBlank() && it.startsWith("[") }?.let { rawOverrides ->
+                runCatching {
+                    val arr = org.json.JSONArray(rawOverrides)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val pkg = obj.optString("pkg")
+                        if (pkg.isNotBlank()) {
+                            iconOverrideDao.upsertOverride(
+                                IconOverrideEntity(
+                                    packageName = pkg,
+                                    style = obj.optString("style"),
+                                    packEntry = obj.optString("pack")
+                                )
+                            )
+                        }
+                    }
+                }
+            }
             Result.success(parsed)
         } catch (t: Throwable) {
             Logger.e("ThemeExporter", "Import failed", t)

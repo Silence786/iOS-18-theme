@@ -9,7 +9,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,10 +52,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -79,13 +94,18 @@ class MainActivity : AppCompatActivity() {
 
         val explicitRoute = intent?.getStringExtra("route")
         val explicitAction = intent?.action
+        val fromHomeLauncher = intent?.getBooleanExtra("from_home", false) == true
         val hasExplicitSection = explicitRoute != null ||
+            fromHomeLauncher ||
             explicitAction == "com.glassos.action.OPEN_WALLPAPERS" ||
             explicitAction == "com.glassos.action.OPEN_SETTINGS"
 
-        // If GlassOS 18 is already onboarded and opened cleanly from app drawer, go straight to the iOS 18 Home Launcher!
-        if (c.settingsStore.snapshot.value.onboardingCompleted && !hasExplicitSection) {
-            c.permissionManager.refresh()
+        c.permissionManager.refresh()
+        val isAlreadyDefaultHome = c.permissionManager.state.value.isDefaultLauncher
+
+        // Only auto-open the iOS Home Screen when not yet Default Home and opened cleanly for preview;
+        // once Silence iOS 18 IS Default Home, tapping the app icon opens the Customization Hub instead of looping.
+        if (c.settingsStore.snapshot.value.onboardingCompleted && !hasExplicitSection && !isAlreadyDefaultHome) {
             startActivity(Intent(this, LauncherActivity::class.java))
             finish()
             return
@@ -166,9 +186,9 @@ class MainActivity : AppCompatActivity() {
                     val textStyles = LocalGlassTextStyles.current
                     val isDark = LocalIsDarkTheme.current
                     val bgGradient = if (isDark) {
-                        listOf(Color(0xFF02040A), Color(0xFF070C18), Color(0xFF100A1C))
+                        listOf(Color(0xFF040406), Color(0xFF0B0C10), Color(0xFF14151C))
                     } else {
-                        listOf(Color(0xFF10224A), Color(0xFF1A3A76), Color(0xFF2B225E))
+                        listOf(Color(0xFF1B1C22), Color(0xFF282A34), Color(0xFF1D1E26))
                     }
                     Box(
                         modifier = Modifier
@@ -257,25 +277,38 @@ class MainActivity : AppCompatActivity() {
                             }
 
                             Box(modifier = Modifier.weight(1f)) {
-                                when (activeTab) {
-                                    0 -> WallpaperHubScreen(
-                                        repository = c.wallpaperRepository,
-                                        applier = c.wallpaperApplier,
-                                        settingsStore = c.settingsStore
-                                    )
-                                    1 -> LockScreenStudioScreen(
-                                        wallpaperRepository = c.wallpaperRepository,
-                                        wallpaperApplier = c.wallpaperApplier,
-                                        settingsStore = c.settingsStore
-                                    )
-                                    2 -> SettingsScreen(
-                                        viewModel = settingsViewModel,
-                                        initialCategory = SettingsCategory.THEMES
-                                    )
-                                    else -> SettingsScreen(
-                                        viewModel = settingsViewModel,
-                                        initialCategory = initialCategory
-                                    )
+                                AnimatedContent(
+                                    targetState = activeTab,
+                                    transitionSpec = {
+                                        val forward = targetState >= initialState
+                                        (slideInHorizontally(tween(240)) { w -> if (forward) w / 5 else -w / 5 } +
+                                            fadeIn(tween(220)) +
+                                            scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
+                                            (slideOutHorizontally(tween(180)) { w -> if (forward) -w / 6 else w / 6 } +
+                                                fadeOut(tween(150)))
+                                    },
+                                    label = "hub_tab_transition"
+                                ) { tab ->
+                                    when (tab) {
+                                        0 -> WallpaperHubScreen(
+                                            repository = c.wallpaperRepository,
+                                            applier = c.wallpaperApplier,
+                                            settingsStore = c.settingsStore
+                                        )
+                                        1 -> LockScreenStudioScreen(
+                                            wallpaperRepository = c.wallpaperRepository,
+                                            wallpaperApplier = c.wallpaperApplier,
+                                            settingsStore = c.settingsStore
+                                        )
+                                        2 -> SettingsScreen(
+                                            viewModel = settingsViewModel,
+                                            initialCategory = SettingsCategory.THEMES
+                                        )
+                                        else -> SettingsScreen(
+                                            viewModel = settingsViewModel,
+                                            initialCategory = initialCategory
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -337,22 +370,45 @@ private fun HubNavItem(
     onClick: () -> Unit
 ) {
     val textStyles = LocalGlassTextStyles.current
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "nav_icon_scale"
+    )
+    val itemTint by animateColorAsState(
+        targetValue = if (selected) accent else Color.White.copy(alpha = 0.72f),
+        animationSpec = tween(200),
+        label = "nav_item_tint"
+    )
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "nav_pill_bg"
+    )
+
     Column(
         modifier = Modifier
             .glassPressScale()
+            .clip(RoundedCornerShape(18.dp))
+            .background(pillBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (selected) accent else Color.White.copy(alpha = 0.7f),
-            modifier = Modifier.size(22.dp)
+            tint = itemTint,
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
         )
         Text(
             text = label,
-            color = if (selected) accent else Color.White.copy(alpha = 0.7f),
+            color = itemTint,
             style = textStyles.caption2
         )
     }

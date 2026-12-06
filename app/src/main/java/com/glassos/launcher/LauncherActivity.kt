@@ -71,6 +71,7 @@ class LauncherActivity : AppCompatActivity() {
         viewModel = LauncherViewModel(
             context = applicationContext,
             homeDao = c.database.homeDao(),
+            iconOverrideDao = c.database.iconOverrideDao(),
             settingsStore = c.settingsStore,
             iconEngine = c.iconEngine,
             shortcutPinner = c.shortcutPinner
@@ -94,6 +95,8 @@ class LauncherActivity : AppCompatActivity() {
             val isWidgetGalleryOpen by viewModel.isWidgetGalleryOpen.collectAsStateWithLifecycle()
             val isPageOverviewOpen by viewModel.isPageOverviewOpen.collectAsStateWithLifecycle()
             val quickActionItem by viewModel.quickActionItem.collectAsStateWithLifecycle()
+            val editingAppItem by viewModel.editingAppItem.collectAsStateWithLifecycle()
+            val showCustomizeSheet by viewModel.showCustomizeSheet.collectAsStateWithLifecycle()
             val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
             val notificationCounts by GlassNotificationListenerService.badgeCounts.collectAsStateWithLifecycle()
             val notifications by GlassNotificationListenerService.notifications.collectAsStateWithLifecycle()
@@ -130,10 +133,14 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             BackHandler(
-                enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen || isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen || quickActionItem != null
+                enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
+                    isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen ||
+                    quickActionItem != null || editingAppItem != null || showCustomizeSheet
             ) {
                 when {
                     isControlCenterOpen -> isControlCenterOpen = false
+                    editingAppItem != null -> viewModel.setEditingAppItem(null)
+                    showCustomizeSheet -> viewModel.setShowCustomizeSheet(false)
                     quickActionItem != null -> viewModel.setQuickActionItem(null)
                     isSearchOpen -> viewModel.setSearchOpen(false)
                     isShadeOpen -> viewModel.setNotificationShadeOpen(false)
@@ -145,12 +152,13 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             GlassThemeProvider(snapshot = snapshot, engine = c.glassEngine) {
-                val overlayActive = isControlCenterOpen || isShadeOpen
+                val overlayActive = isControlCenterOpen || isShadeOpen || quickActionItem != null
                 val launchAnim by isLaunchingApp
                 val homeScale by animateFloatAsState(
                     targetValue = when {
                         launchAnim -> 0.90f
-                        overlayActive -> 0.93f
+                        isControlCenterOpen || isShadeOpen -> 0.93f
+                        quickActionItem != null -> 0.95f
                         else -> 1f
                     },
                     animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
@@ -202,20 +210,44 @@ class LauncherActivity : AppCompatActivity() {
                             isWidgetGalleryOpen = isWidgetGalleryOpen,
                             isPageOverviewOpen = isPageOverviewOpen,
                             quickActionItem = quickActionItem,
+                            editingAppItem = editingAppItem,
+                            showCustomizeSheet = showCustomizeSheet,
                             recentSearches = recentSearches,
                             onNotesChange = { c.settingsStore.updateNotesWidget(it) },
                             onLaunchApp = { appInfo, rect ->
-                                scope.launch {
-                                    isLaunchingApp.value = true
-                                    delay(90L)
-                                    viewModel.launchApp(appInfo.packageName, appInfo.className, appInfo.userHandle, rect)
+                                if (appInfo.packageName == packageName) {
+                                    startActivity(
+                                        Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
+                                            putExtra("from_home", true)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                        }
+                                    )
+                                } else {
+                                    scope.launch {
+                                        isLaunchingApp.value = true
+                                        delay(90L)
+                                        viewModel.launchApp(appInfo.packageName, appInfo.className, appInfo.userHandle, rect)
+                                        delay(450L)
+                                        isLaunchingApp.value = false
+                                    }
                                 }
                             },
                             onLaunchHomeItem = { item, rect ->
-                                scope.launch {
-                                    isLaunchingApp.value = true
-                                    delay(90L)
-                                    viewModel.launchApp(item.packageName, item.className, sourceBounds = rect)
+                                if (item.packageName == packageName) {
+                                    startActivity(
+                                        Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
+                                            putExtra("from_home", true)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                        }
+                                    )
+                                } else {
+                                    scope.launch {
+                                        isLaunchingApp.value = true
+                                        delay(90L)
+                                        viewModel.launchApp(item.packageName, item.className, sourceBounds = rect)
+                                        delay(450L)
+                                        isLaunchingApp.value = false
+                                    }
                                 }
                             },
                             onRequestSetDefaultLauncher = {
@@ -229,10 +261,18 @@ class LauncherActivity : AppCompatActivity() {
                             onRenameFolder = viewModel::renameFolder,
                             onMoveOutFolder = viewModel::moveOutOfFolder,
                             onRemoveHomeItem = viewModel::removeItemFromHome,
+                            onSwapItems = viewModel::swapOrMoveItems,
+                            onReorderOrMoveItem = viewModel::reorderOrMoveItem,
+                            onMoveItemToPageEnd = viewModel::moveItemToPageEnd,
+                            onAddToFolder = viewModel::addItemToFolder,
+                            onCreateFolder = viewModel::createFolderFromDrop,
+                            onUpdateAppearance = c.settingsStore::update,
                             onSetSearchOpen = viewModel::setSearchOpen,
                             onSetWidgetGalleryOpen = viewModel::setWidgetGalleryOpen,
                             onSetPageOverviewOpen = viewModel::setPageOverviewOpen,
                             onSetQuickActionItem = viewModel::setQuickActionItem,
+                            onSetEditingAppItem = viewModel::setEditingAppItem,
+                            onSetShowCustomizeSheet = viewModel::setShowCustomizeSheet,
                             onAddBuiltInWidget = viewModel::addBuiltInWidget,
                             onTogglePageVisibility = viewModel::togglePageVisibility,
                             onAddPage = viewModel::addPage,
@@ -257,8 +297,79 @@ class LauncherActivity : AppCompatActivity() {
                             onShareApp = viewModel::shareApp,
                             onPinGlassShortcut = viewModel::pinGlassShortcutToOtherLauncher,
                             onLaunchShortcut = viewModel::launchShortcut,
-                            getAppShortcuts = viewModel::getAppShortcuts
+                            getAppShortcuts = viewModel::getAppShortcuts,
+                            onCustomizeAppItem = viewModel::updateAppCustomAppearance,
+                            renderQuickActionOverlayInternally = false
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = quickActionItem != null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(130))
+                    ) {
+                        val qaItem = quickActionItem
+                        if (qaItem != null) {
+                            val app = installedApps.find { it.packageName == qaItem.packageName }
+                            val label = qaItem.labelOverride ?: app?.label ?: qaItem.packageName
+                            QuickActionSpotlightOverlay(
+                                item = qaItem,
+                                displayLabel = label,
+                                iconBitmap = iconBitmaps["${qaItem.packageName}/${qaItem.className}"],
+                                shortcuts = viewModel.getAppShortcuts(qaItem.packageName),
+                                useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                                onLaunchApp = {
+                                    viewModel.setQuickActionItem(null)
+                                    if (qaItem.packageName == packageName) {
+                                        startActivity(
+                                            Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
+                                                putExtra("from_home", true)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                            }
+                                        )
+                                    } else {
+                                        viewModel.launchApp(qaItem.packageName, qaItem.className)
+                                    }
+                                },
+                                onLaunchShortcut = { sc ->
+                                    viewModel.launchShortcut(sc)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onRenameAndEditIcon = {
+                                    viewModel.setEditingAppItem(qaItem)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onEnterEditMode = {
+                                    viewModel.setEditMode(true)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onOpenCustomize = {
+                                    viewModel.setQuickActionItem(null)
+                                    viewModel.setShowCustomizeSheet(true)
+                                },
+                                onPinGlassShortcut = {
+                                    viewModel.pinGlassShortcutToOtherLauncher(qaItem, label)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onShareApp = {
+                                    viewModel.shareApp(qaItem.packageName, label)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onOpenAppInfo = {
+                                    viewModel.openAppInfo(qaItem.packageName)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onRemoveFromHome = {
+                                    viewModel.removeItemFromHome(qaItem)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onUninstall = {
+                                    viewModel.requestUninstall(qaItem.packageName)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onDismiss = { viewModel.setQuickActionItem(null) }
+                            )
+                        }
                     }
 
                     AnimatedVisibility(

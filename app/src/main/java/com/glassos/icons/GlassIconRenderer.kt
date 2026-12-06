@@ -14,6 +14,7 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
@@ -74,61 +75,47 @@ object GlassIconRenderer {
             }
 
             IconStyle.IOS_DARK -> {
-                // Authentic iPhone iOS 18 Dark Mode obsidian squircle gradient
-                val topBg = Color.rgb(30, 32, 40)
-                val midBg = Color.rgb(17, 18, 24)
-                val botBg = Color.rgb(9, 10, 14)
+                // Authentic iPhone iOS 18 Dark Mode matte obsidian squircle matching reference pack
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                     shader = LinearGradient(
-                        0f, 0f, size.toFloat(), size.toFloat(),
-                        intArrayOf(topBg, midBg, botBg),
-                        floatArrayOf(0f, 0.55f, 1f),
+                        0f, 0f, 0f, size.toFloat(),
+                        intArrayOf(Color.rgb(24, 25, 30), Color.rgb(15, 16, 20), Color.rgb(10, 11, 14)),
+                        floatArrayOf(0f, 0.52f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-                // Subtle vibrant brand hue radial aura on obsidian glass (iOS 18 Dark feel)
-                val auraCenterColor = ColorUtils.setAlphaComponent(vibrantDominant, 82)
-                val auraMidColor = ColorUtils.setAlphaComponent(vibrantDominant, 22)
+                // Subtle top-half dark ambient hue wash
+                val auraCenterColor = ColorUtils.setAlphaComponent(vibrantDominant, 52)
+                val auraMidColor = ColorUtils.setAlphaComponent(vibrantDominant, 14)
                 val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                     shader = RadialGradient(
-                        size * 0.5f, size * 0.42f, size * 0.72f,
+                        size * 0.5f, size * 0.26f, size * 0.84f,
                         intArrayOf(auraCenterColor, auraMidColor, Color.TRANSPARENT),
-                        floatArrayOf(0f, 0.52f, 1f),
+                        floatArrayOf(0f, 0.55f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), auraPaint)
 
-                // Crisp top glass specular sheen
-                val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, 0f, 0f, size * 0.48f,
-                        Color.argb(46, 255, 255, 255),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                canvas.drawRect(0f, 0f, size.toFloat(), size * 0.48f, sheenPaint)
-
-                // High-contrast vivid HD foreground glyph
+                // High-contrast vivid HD foreground glyph (larger & punchier)
                 drawGlyphWithPadding(
                     canvas = canvas,
                     fg = fgBitmap,
                     size = size,
-                    paddingDp = snapshot.iconPaddingDp,
-                    saturation = (snapshot.iconSaturation * 1.18f).coerceAtMost(1.8f),
+                    paddingDp = snapshot.iconPaddingDp.coerceAtMost(5f),
+                    saturation = (snapshot.iconSaturation * 1.22f).coerceAtMost(1.85f),
                     shadow = true,
-                    luminanceBoost = 1.08f
+                    luminanceBoost = 1.10f
                 )
                 drawGlossAndRim(
                     canvas = canvas,
                     maskPath = maskPath,
                     size = size,
-                    gloss = snapshot.iconGloss * 0.55f,
-                    rimLight = snapshot.iconRimLight.coerceAtLeast(0.75f),
-                    innerShadow = snapshot.iconInnerShadow
+                    gloss = snapshot.iconGloss * 0.25f,
+                    rimLight = snapshot.iconRimLight.coerceAtLeast(0.55f) * 0.65f,
+                    innerShadow = snapshot.iconInnerShadow * 0.7f
                 )
             }
 
@@ -229,7 +216,7 @@ object GlassIconRenderer {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val safeScale = glyphScale.coerceIn(0.55f, 1.05f)
-        if (drawable is AdaptiveIconDrawable && drawable.foreground != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable && drawable.foreground != null) {
             val fg = drawable.foreground
             val inset = ((1f - safeScale) * size * 0.5f).toInt()
             // AdaptiveIconDrawable foreground uses 108dp canvas with 72dp safe zone
@@ -276,12 +263,52 @@ object GlassIconRenderer {
         return try {
             val bmp = drawable.toBitmap(64, 64, Bitmap.Config.ARGB_8888)
             val palette = Palette.from(bmp).maximumColorCount(8).generate()
-            val c = palette.getVibrantColor(palette.getDominantColor(0xFF0A84FF.toInt()))
+            val c = palette.getVibrantColor(palette.getDominantColor(0xFF3A3F52.toInt()))
             bmp.recycle()
             c
         } catch (_: Throwable) {
-            0xFF0A84FF.toInt()
+            0xFF3A3F52.toInt()
         }
+    }
+
+    fun renderMonogramFallback(
+        label: String,
+        snapshot: ThemeSnapshot,
+        size: Int = ICON_SIZE
+    ): Bitmap {
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val maskPath = IconShapeMask.buildAndroidPath(
+            shape = snapshot.iconShape,
+            width = size.toFloat(),
+            height = size.toFloat(),
+            exponent = snapshot.squircleExponent
+        )
+        val layer = canvas.saveLayer(0f, 0f, size.toFloat(), size.toFloat(), null)
+        canvas.clipPath(maskPath)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, size.toFloat(),
+                intArrayOf(Color.rgb(28, 30, 36), Color.rgb(16, 17, 22), Color.rgb(10, 11, 14)),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+
+        val ch = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = size * 0.44f
+            isFakeBoldText = true
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(ch, size / 2f, baseline, textPaint)
+        drawGlossAndRim(canvas, maskPath, size, 0.25f, 0.70f, 0.35f)
+        canvas.restoreToCount(layer)
+        return out
     }
 
     private fun drawWithSaturation(canvas: Canvas, bmp: Bitmap, size: Int, saturation: Float) {

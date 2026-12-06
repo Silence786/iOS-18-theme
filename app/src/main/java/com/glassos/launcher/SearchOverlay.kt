@@ -228,6 +228,7 @@ fun SearchOverlay(
 
                 items(matchedApps, key = { "${it.packageName}/${it.className}" }) { app ->
                     val bmp = iconBitmaps["${app.packageName}/${app.className}"]
+                    val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -240,9 +241,9 @@ fun SearchOverlay(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (bmp != null) {
+                        if (imgBmp != null) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = imgBmp,
                                 contentDescription = app.label,
                                 modifier = Modifier.size(40.dp)
                             )
@@ -251,10 +252,10 @@ fun SearchOverlay(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.2f)),
+                                    .background(Color(0xFF1E1F26)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White)
+                                Text(app.label.take(1).uppercase(), color = Color.White, style = textStyles.subhead)
                             }
                         }
                         Spacer(Modifier.width(12.dp))

@@ -4,10 +4,19 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,9 +67,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +90,7 @@ import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -425,18 +438,24 @@ fun WallpaperHubScreen(
         }
 
         val itemToPreview = previewItem
-        if (itemToPreview != null) {
-            WallpaperPreviewEditorDialog(
-                item = itemToPreview,
-                preloadedBitmap = previewBitmap,
-                repository = repository,
-                applier = applier,
-                settingsStore = settingsStore,
-                onDismiss = {
-                    previewItem = null
-                    previewBitmap = null
-                }
-            )
+        AnimatedVisibility(
+            visible = itemToPreview != null,
+            enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.92f, animationSpec = tween(220)),
+            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f, animationSpec = tween(150))
+        ) {
+            if (itemToPreview != null) {
+                WallpaperPreviewEditorDialog(
+                    item = itemToPreview,
+                    preloadedBitmap = previewBitmap,
+                    repository = repository,
+                    applier = applier,
+                    settingsStore = settingsStore,
+                    onDismiss = {
+                        previewItem = null
+                        previewBitmap = null
+                    }
+                )
+            }
         }
     }
 }
@@ -454,6 +473,7 @@ private fun WallpaperGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(0.62f)
+            .glassPressScale(0.96f)
             .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
             .clickable(onClick = onClick)
     ) {
@@ -544,6 +564,7 @@ private fun WallpaperPreviewEditorDialog(
     var dimVal by remember { mutableFloatStateOf(0f) }
     var satVal by remember { mutableFloatStateOf(1f) }
     var workingBmp by remember { mutableStateOf(preloadedBitmap) }
+    var compatBlurredPreview by remember { mutableStateOf<Bitmap?>(null) }
     var isApplying by remember { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
@@ -556,10 +577,23 @@ private fun WallpaperPreviewEditorDialog(
         }
     }
 
+    // Fallback CPU live blur preview for Android 7-11 (API < 31)
+    LaunchedEffect(workingBmp, blurVal) {
+        val src = workingBmp
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && src != null && blurVal > 0.5f) {
+            kotlinx.coroutines.delay(50)
+            compatBlurredPreview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.glassos.glass.GlassFallback.fastBlur(src, blurVal.toInt().coerceAtLeast(1), downsample = 3)
+            }
+        } else {
+            compatBlurredPreview = null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.86f))
+            .background(Color.Black.copy(alpha = 0.88f))
             .padding(16.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -588,7 +622,7 @@ private fun WallpaperPreviewEditorDialog(
                 }
             }
 
-            // Device Frame Preview
+            // Device Frame Preview with live Blur + Dim + Saturation
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -604,17 +638,34 @@ private fun WallpaperPreviewEditorDialog(
                 ) {
                     val bmp = workingBmp
                     if (bmp != null) {
+                        val displayBmp = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && compatBlurredPreview != null && blurVal > 0.5f) {
+                            compatBlurredPreview!!
+                        } else {
+                            bmp
+                        }
+                        val imgBitmap = remember(displayBmp) { displayBmp.asImageBitmap() }
+                        val satFilter = remember(satVal) {
+                            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(satVal) })
+                        }
+                        val previewBlurDp = (blurVal * 0.65f).dp
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = imgBitmap,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            colorFilter = satFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .let { mod ->
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurVal > 0.5f) {
+                                        mod.blur(previewBlurDp)
+                                    } else mod
+                                }
                         )
                     } else {
                         CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                     }
                     if (dimVal > 0.01f) {
-                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimVal * 0.8f)))
+                        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimVal * 0.85f)))
                     }
                     // Mock Lock Clock + Dock overlay
                     Column(

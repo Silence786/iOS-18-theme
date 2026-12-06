@@ -134,21 +134,17 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         val app = applicationContext as? GlassApp ?: return
         val snap = app.container.settingsStore.snapshot.value
         val density = resources.displayMetrics.density
-        val widthPx = (snap.hotZoneWidthDp * density).toInt().coerceIn(24, 160)
-        val heightPx = (resources.displayMetrics.heightPixels * snap.hotZoneHeightFraction).toInt().coerceIn(120, 900)
+        val widthPx = (snap.hotZoneWidthDp * density).toInt().coerceIn(28, 120)
+        // Thin status-bar edge strip so it never blocks top-right buttons inside apps
+        val heightPx = (36f * density).toInt().coerceIn(24, 96)
 
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (velocityY > 400f) {
+                if (velocityY > 360f) {
                     showControlCenter()
                     return true
                 }
                 return false
-            }
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                showControlCenter()
-                return true
             }
         })
 
@@ -171,57 +167,8 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun attachDynamicIslandIfEnabled() {
-        val app = applicationContext as? GlassApp ?: return
-        val snap = app.container.settingsStore.snapshot.value
-        if (!snap.dynamicIslandEnabled || dynamicIslandView != null || !Settings.canDrawOverlays(this)) return
-
-        val compose = ComposeView(this).apply {
-            setViewTreeLifecycleOwner(this@OverlayService)
-            setViewTreeSavedStateRegistryOwner(this@OverlayService)
-            setContent {
-                val curSnap by app.container.settingsStore.snapshot.collectAsStateWithLifecycle()
-                GlassThemeProvider(snapshot = curSnap, engine = app.container.glassEngine) {
-                    DynamicIslandPill(
-                        isLockedMode = false,
-                        onOpenControlCenter = { showControlCenter() },
-                        onOpenLockScreen = {
-                            runCatching {
-                                startActivity(
-                                    Intent(this@OverlayService, LockScreenActivity::class.java).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                    }
-                                )
-                            }
-                        },
-                        onOpenSettings = {
-                            runCatching {
-                                startActivity(
-                                    Intent(this@OverlayService, MainActivity::class.java).apply {
-                                        putExtra("route", "settings")
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = snap.dynamicIslandOffsetX.toInt()
-            y = (16 + snap.dynamicIslandOffsetY).toInt()
-        }
-        runCatching {
-            windowManager?.addView(compose, params)
-            dynamicIslandView = compose
-        }
+        // LauncherActivity and LockScreenActivity already render interactive DynamicIslandPill
+        // aligned with the front camera cutout; keep Control Center overlay & lock trigger active cleanly.
     }
 
     fun showControlCenter() {

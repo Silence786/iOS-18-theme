@@ -134,7 +134,7 @@ fun OnboardingScreen(
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF050814), Color(0xFF0E1D44), Color(0xFF23103C))
+                    listOf(Color(0xFF050507), Color(0xFF111218), Color(0xFF1A1B24))
                 )
             )
             .let { mod ->
@@ -282,7 +282,7 @@ fun OnboardingScreen(
                                         val cy = size.height / 2f + sin(orbPhase) * 10f
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                colors = listOf(Color(0xFF64D2FF), Color(0xFF0A84FF), Color(0xFFBF5AF2)),
+                                                colors = listOf(Color(0xFF8E94A8), Color(0xFF3A3F52), Color(0xFF12131A)),
                                                 center = Offset(cx, cy),
                                                 radius = size.minDimension * 0.62f
                                             )

@@ -20,8 +20,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
 data class WallpaperAnalysis(
-    val dominantAccentArgb: Long = 0xFF0A84FF,
-    val secondaryAccentArgb: Long = 0xFFBF5AF2,
+    val dominantAccentArgb: Long = 0xFF3A3F52,
+    val secondaryAccentArgb: Long = 0xFF52586B,
     val statusBarLuminance: Float = 0.25f,
     val overallLuminance: Float = 0.30f,
     val sourceBitmap: Bitmap? = null,
@@ -40,7 +40,8 @@ class BackdropCache(private val context: Context) {
 
     suspend fun refreshFromSystemOrFallback(fallbackBitmap: Bitmap? = null): WallpaperAnalysis =
         withContext(Dispatchers.Default) {
-            val source = fallbackBitmap ?: captureSystemWallpaperOrGenerate()
+            val raw = fallbackBitmap ?: captureSystemWallpaperOrGenerate()
+            val source = scaleDownForCache(raw, 900, 1950)
             cachedSource = source
             val analysis = computeAnalysis(source)
             _analysis.value = analysis
@@ -72,7 +73,7 @@ class BackdropCache(private val context: Context) {
         } catch (t: Throwable) {
             Logger.w("BackdropCache", "Using crisp bundled wallpaper", t)
         }
-        return BitmapFactory.decodeResource(context.resources, R.drawable.wall_ios_blue_1796539511893)
+        return BitmapFactory.decodeResource(context.resources, R.drawable.wall_ios_purple_1796539511392)
             ?: generateDefaultMeshBitmap(1080, 2340)
     }
 
@@ -83,11 +84,11 @@ class BackdropCache(private val context: Context) {
         paint.shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
             intArrayOf(
-                0xFF060B1A.toInt(),
-                0xFF1A2A6C.toInt(),
-                0xFF5E5CE6.toInt(),
-                0xFF0A84FF.toInt(),
-                0xFF0F172A.toInt()
+                0xFF060609.toInt(),
+                0xFF12131A.toInt(),
+                0xFF1D1F2A.toInt(),
+                0xFF282B3A.toInt(),
+                0xFF08090C.toInt()
             ),
             floatArrayOf(0f, 0.28f, 0.55f, 0.80f, 1f),
             Shader.TileMode.CLAMP
@@ -99,10 +100,10 @@ class BackdropCache(private val context: Context) {
     private fun computeAnalysis(source: Bitmap): WallpaperAnalysis {
         val palette = Palette.from(source).maximumColorCount(12).generate()
         val dominantInt = palette.getVibrantColor(
-            palette.getDominantColor(0xFF0A84FF.toInt())
+            palette.getDominantColor(0xFF3A3F52.toInt())
         )
         val secondaryInt = palette.getLightVibrantColor(
-            palette.getMutedColor(0xFFBF5AF2.toInt())
+            palette.getMutedColor(0xFF52586B.toInt())
         )
         val statusLum = sampleTopLuminance(source)
         val overallLum = sampleOverallLuminance(source)
@@ -196,7 +197,7 @@ class BackdropCache(private val context: Context) {
                 count++
             }
         }
-        if (count == 0L) return 0xFF0A84FF
+        if (count == 0L) return 0xFF3A3F52
         val avgR = (rSum / count).toInt().coerceIn(0, 255)
         val avgG = (gSum / count).toInt().coerceIn(0, 255)
         val avgB = (bSum / count).toInt().coerceIn(0, 255)

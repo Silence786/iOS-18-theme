@@ -41,17 +41,17 @@ object GlassSystemColors {
     val Gray6 = Color(0xFF1C1C1E)
 
     val AccentPresets = listOf(
-        0xFF0A84FF,
+        0xFF3A3F52, // Obsidian Slate
+        0xFF27272A, // Carbon Dark
+        0xFF52586B, // Space Titanium
+        0xFF636366, // Graphite
+        0xFF8E8E93, // Silver
         0xFF30D158,
-        0xFFFF453A,
         0xFFFF9F0A,
-        0xFFFFD60A,
+        0xFFFF453A,
         0xFFFF375F,
         0xFFBF5AF2,
-        0xFF64D2FF,
-        0xFF5E5CE6,
-        0xFF00C7BE,
-        0xFFFF69B4,
+        0xFF0A84FF,
         0xFFFFFFFF
     )
 }
@@ -297,8 +297,8 @@ object GlassMotion {
 data class ThemeSnapshot(
     // Appearance
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val accentColorHex: Long = 0xFF0A84FF,
-    val autoAccentFromWallpaper: Boolean = true,
+    val accentColorHex: Long = 0xFF3A3F52,
+    val autoAccentFromWallpaper: Boolean = false,
     val glassPreset: GlassPreset = GlassPreset.LIQUID,
     val blurRadiusDp: Float = 28f,
     val tintOpacity: Float = 0.24f,
@@ -323,8 +323,8 @@ data class ThemeSnapshot(
 
     // Home Screen
     val gridColumns: Int = 4,
-    val gridRows: Int = 6,
-    val iconSizeScale: Float = 1.0f,
+    val gridRows: Int = 5,
+    val iconSizeScale: Float = 1.10f,
     val showIconLabels: Boolean = true,
     val iconLabelSizeSp: Float = 12f,
     val iconLabelLines: Int = 1,
@@ -355,9 +355,10 @@ data class ThemeSnapshot(
     val iconGloss: Float = 0.75f,
     val iconRimLight: Float = 0.80f,
     val iconInnerShadow: Float = 0.35f,
-    val iconGlyphScale: Float = 0.78f,
-    val iconPaddingDp: Float = 8f,
-    val iconSaturation: Float = 1.15f,
+    val iconGlyphScale: Float = 0.90f,
+    val iconPaddingDp: Float = 4.0f,
+    val iconSaturation: Float = 1.18f,
+    val useBuiltInIosDarkPack: Boolean = true,
     val selectedIconPack: String = "",
     val legacyBgHandling: String = "auto_tint",
     val activeAppIconAlias: String = "default",
@@ -418,8 +419,8 @@ data class ThemeSnapshot(
     // Onboarding & App Language
     val onboardingCompleted: Boolean = false,
     val appLanguageTag: String = "en",
-    val dynamicWallpaperLuminance: Float = 0.35f,
-    val dynamicWallpaperAccentHex: Long = 0xFF0A84FF
+    val dynamicWallpaperLuminance: Float = 0.25f,
+    val dynamicWallpaperAccentHex: Long = 0xFF3A3F52
 ) {
     fun effectiveAccentColor(): Color {
         val hex = if (autoAccentFromWallpaper) dynamicWallpaperAccentHex else accentColorHex

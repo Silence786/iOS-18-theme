@@ -4,9 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -16,19 +15,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
@@ -39,13 +43,12 @@ import com.glassos.data.HomeItemEntity
 import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
+import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalThemeSnapshot
 import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
-import com.glassos.util.Haptics
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Dock(
     dockItems: List<HomeItemEntity>,
@@ -56,28 +59,42 @@ fun Dock(
     onAppClick: (HomeItemEntity, android.graphics.Rect?) -> Unit,
     onAppLongClick: (HomeItemEntity) -> Unit,
     onRemoveClick: (HomeItemEntity) -> Unit,
+    draggedItemId: Long? = null,
+    hoveredTargetId: Long? = null,
+    onItemBoundsChanged: (Long, Rect) -> Unit = { _, _ -> },
+    onItemDragStart: (HomeItemEntity, Offset) -> Unit = { _, _ -> },
+    onItemDragMove: (Offset) -> Unit = {},
+    onItemDragEnd: () -> Unit = {},
+    onItemDragCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
     val view = LocalView.current
-    val visibleItems = dockItems.take(snapshot.dockIconCount.coerceIn(3, 6))
+    val visibleItems = remember(dockItems, snapshot.dockIconCount) {
+        dockItems.take(snapshot.dockIconCount.coerceIn(3, 6))
+    }
+    val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
+    val scaleMultiplier = snapshot.iconSizeScale.coerceIn(0.85f, 1.30f)
+    val targetIconDp = (58f * scaleMultiplier).coerceAtMost(66f).dp
+    val computedDockHeight = (snapshot.dockHeightDp.coerceAtLeast(if (scaleMultiplier > 1.12f) 90f else 84f)).dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(snapshot.dockHeightDp.dp)
+                .height(computedDockHeight)
                 .liquidGlass(
                     cornerRadius = GlassRadii.dock,
                     tintLevel = GlassTintLevel.REGULAR
                 )
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -85,23 +102,34 @@ fun Dock(
                 Text("Dock", color = Color.White.copy(alpha = 0.7f))
             } else {
                 visibleItems.forEach { item ->
-                    val app = installedApps.find { it.packageName == item.packageName }
+                    val app = appsByPkg[item.packageName]
+                    val displayLabel = item.labelOverride ?: app?.label ?: item.packageName
                     val key = "${item.packageName}/${item.className}"
                     val bmp = iconBitmaps[key]
+                    val imageBitmap = remember(bmp) { bmp?.asImageBitmap() }
                     val badgeCount = notificationCounts[item.packageName] ?: 0
+                    val isBeingDragged = draggedItemId == item.id
+                    val isHovered = hoveredTargetId == item.id
                     val scale by animateFloatAsState(
-                        targetValue = if (isEditMode) 0.94f else 1f,
+                        targetValue = when {
+                            isHovered -> 1.10f
+                            isEditMode -> 0.94f
+                            else -> 1f
+                        },
                         animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
-                        label = "dock_scale"
+                        label = "dock_scale_${item.id}"
                     )
-                    var iconRect = androidx.compose.runtime.remember(item.id) { android.graphics.Rect() }
+                    var iconRect = remember(item.id) { android.graphics.Rect() }
+                    var rootRect = remember(item.id) { Rect.Zero }
 
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(targetIconDp + 4.dp)
                             .scale(scale)
                             .glassPressScale()
                             .onGloballyPositioned { coords ->
+                                rootRect = coords.boundsInRoot()
+                                onItemBoundsChanged(item.id, rootRect)
                                 val b = coords.boundsInWindow()
                                 iconRect = android.graphics.Rect(
                                     b.left.roundToInt(),
@@ -111,39 +139,54 @@ fun Dock(
                                 )
                             }
                             .semantics {
-                                contentDescription = app?.label ?: item.packageName
+                                contentDescription = displayLabel
                             }
-                            .combinedClickable(
-                                onClick = {
-                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
-                                    onAppClick(item, iconRect)
-                                },
-                                onLongClick = {
-                                    Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
-                                    onAppLongClick(item)
-                                }
-                            ),
+                            .appItemGestureHandler(
+                                item = item,
+                                isEditMode = isEditMode,
+                                hapticStrength = snapshot.hapticStrength,
+                                view = view,
+                                getBoundsInRoot = { rootRect },
+                                onTap = { onAppClick(item, iconRect) },
+                                onLongPressOnly = { onAppLongClick(item) },
+                                onDragStart = onItemDragStart,
+                                onDragMove = onItemDragMove,
+                                onDragEnd = onItemDragEnd,
+                                onDragCancel = onItemDragCancel
+                            )
+                            .graphicsLayer {
+                                alpha = if (isBeingDragged) 0.18f else 1f
+                            }
+                            .let { mod ->
+                                if (isHovered) {
+                                    mod.border(2.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(18.dp))
+                                } else mod
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (bmp != null) {
+                        if (imageBitmap != null) {
                             Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = app?.label ?: item.packageName,
-                                modifier = Modifier.size((54f * snapshot.iconSizeScale).dp)
+                                bitmap = imageBitmap,
+                                contentDescription = displayLabel,
+                                modifier = Modifier.size(targetIconDp)
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.2f)),
+                                    .size(targetIconDp - 2.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0xFF1A1B21)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White)
+                                Text(
+                                    text = displayLabel.take(1).uppercase(),
+                                    color = Color.White,
+                                    style = textStyles.title3
+                                )
                             }
                         }
 
-                        if (isEditMode) {
+                        if (isEditMode && !isBeingDragged) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
@@ -160,7 +203,7 @@ fun Dock(
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
-                        } else if (snapshot.showNotificationDots && badgeCount > 0) {
+                        } else if (!isBeingDragged && snapshot.showNotificationDots && badgeCount > 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -173,7 +216,7 @@ fun Dock(
                                     Text(
                                         text = badgeCount.coerceAtMost(99).toString(),
                                         color = Color.White,
-                                        style = com.glassos.glass.LocalGlassTextStyles.current.caption2
+                                        style = textStyles.caption2
                                     )
                                 }
                             }

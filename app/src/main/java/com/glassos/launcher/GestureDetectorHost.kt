@@ -1,8 +1,9 @@
 package com.glassos.launcher
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,8 @@ fun GestureDetectorHost(
     onDoubleTapEmpty: () -> Unit,
     onPinchIn: () -> Unit,
     onLongPressEmpty: () -> Unit,
+    onVerticalDragDelta: (Float) -> Unit = {},
+    onVerticalDragEnd: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
     var accumDy by remember { mutableFloatStateOf(0f) }
@@ -41,9 +44,22 @@ fun GestureDetectorHost(
                 )
             }
             .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    if (zoom < 0.85f) {
-                        onPinchIn()
+                awaitEachGesture {
+                    var cumulativeZoom = 1f
+                    var triggered = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount == 0) break
+                        if (pressedCount >= 2 && !triggered) {
+                            val zoomChange = event.calculateZoom()
+                            cumulativeZoom *= zoomChange
+                            if (cumulativeZoom < 0.85f) {
+                                triggered = true
+                                onPinchIn()
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
                     }
                 }
             }
@@ -57,11 +73,18 @@ fun GestureDetectorHost(
                     onDrag = { change, dragAmount ->
                         accumDx += dragAmount.x
                         accumDy += dragAmount.y
+                        if (abs(accumDy) > 28f && abs(accumDy) > abs(accumDx) * 1.15f) {
+                            onVerticalDragDelta(accumDy)
+                        }
                         if (abs(accumDy) > 85f && abs(accumDy) > abs(accumDx) * 1.3f) {
                             change.consume()
                         }
                     },
+                    onDragCancel = {
+                        onVerticalDragEnd()
+                    },
                     onDragEnd = {
+                        onVerticalDragEnd()
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         if (accumDy > 110f && abs(accumDy) > abs(accumDx)) {
                             val relX = startX / w

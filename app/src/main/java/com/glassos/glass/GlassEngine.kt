@@ -121,7 +121,7 @@ class GlassEngine(private val context: Context) : SensorEventListener {
             ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             ?: return
         sensorManager = sm
-        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
         sensorsStarted = true
     }
 
@@ -136,10 +136,11 @@ class GlassEngine(private val context: Context) : SensorEventListener {
         val tx = (event.values[0] * 1.4f).coerceIn(-1f, 1f)
         val ty = (event.values[1] * 1.4f).coerceIn(-1f, 1f)
         val prev = _tilt.value
-        _tilt.value = Offset(
-            prev.x * 0.82f + tx * 0.18f,
-            prev.y * 0.82f + ty * 0.18f
-        )
+        val nx = prev.x * 0.82f + tx * 0.18f
+        val ny = prev.y * 0.82f + ty * 0.18f
+        if (kotlin.math.abs(nx - prev.x) > 0.025f || kotlin.math.abs(ny - prev.y) > 0.025f) {
+            _tilt.value = Offset(nx, ny)
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

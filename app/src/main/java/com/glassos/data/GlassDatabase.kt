@@ -109,6 +109,9 @@ interface HomeDao {
     @Update
     suspend fun updateItem(item: HomeItemEntity)
 
+    @Update
+    suspend fun updateItems(items: List<HomeItemEntity>)
+
     @Query("DELETE FROM home_items WHERE id = :id")
     suspend fun deleteItemById(id: Long)
 

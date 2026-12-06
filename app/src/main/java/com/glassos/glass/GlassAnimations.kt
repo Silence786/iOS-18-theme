@@ -90,10 +90,12 @@ fun BlurredBackdropLayer(
         Modifier.fillMaxSize()
     }
 
+    val imageBitmap = remember(bmp) { bmp?.asImageBitmap() }
+
     Box(modifier = modifier.fillMaxSize()) {
-        if (bmp != null) {
+        if (imageBitmap != null) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = blurModifier

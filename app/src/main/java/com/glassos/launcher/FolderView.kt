@@ -98,21 +98,22 @@ fun FolderMiniIcon(
                             val idx = row * 3 + col
                             val item = itemsInside.getOrNull(idx)
                             val bmp = item?.let { iconBitmaps["${it.packageName}/${it.className}"] }
-                            if (bmp != null) {
+                            val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
+                            if (imgBmp != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = imgBmp,
                                     contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             } else if (item != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(13.dp)
+                                        .size(14.dp)
                                         .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.3f))
                                 )
                             } else {
-                                Spacer(Modifier.size(13.dp))
+                                Spacer(Modifier.size(14.dp))
                             }
                         }
                     }
@@ -147,6 +148,7 @@ fun FolderOverlayModal(
 ) {
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
+    val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     var titleText by remember(folder.id, folder.title) { mutableStateOf(folder.title) }
     var entered by remember(folder.id) { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(folder.id) { entered = true }
@@ -227,8 +229,9 @@ fun FolderOverlayModal(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(itemsInside, key = { it.id }) { item ->
-                            val app = installedApps.find { it.packageName == item.packageName }
+                            val app = appsByPkg[item.packageName]
                             val bmp = iconBitmaps["${item.packageName}/${item.className}"]
+                            val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
                             Box(
                                 modifier = Modifier
                                     .glassPressScale()
@@ -241,18 +244,18 @@ fun FolderOverlayModal(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    if (bmp != null) {
+                                    if (imgBmp != null) {
                                         Image(
-                                            bitmap = bmp.asImageBitmap(),
+                                            bitmap = imgBmp,
                                             contentDescription = app?.label ?: item.packageName,
-                                            modifier = Modifier.size(58.dp)
+                                            modifier = Modifier.size(62.dp)
                                         )
                                     } else {
                                         Icon(
                                             Icons.Rounded.Apps,
                                             contentDescription = null,
                                             tint = Color.White,
-                                            modifier = Modifier.size(58.dp)
+                                            modifier = Modifier.size(62.dp)
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))

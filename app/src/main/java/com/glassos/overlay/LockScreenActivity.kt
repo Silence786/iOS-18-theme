@@ -211,9 +211,8 @@ class LockScreenActivity : AppCompatActivity() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .statusBarsPadding()
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp)
                             .graphicsLayer {
                                 scaleX = entranceScale
                                 scaleY = entranceScale
@@ -221,10 +220,10 @@ class LockScreenActivity : AppCompatActivity() {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Top: Live Animated Dynamic Island Pill + Customizable iOS 18 Clock
+                        // Top: Live Animated Dynamic Island Pill beside Camera + Customizable iOS 18 Clock
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             DynamicIslandPill(
                                 isLockedMode = true,

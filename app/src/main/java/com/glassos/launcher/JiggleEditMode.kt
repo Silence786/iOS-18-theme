@@ -71,8 +71,8 @@ fun rememberJiggleAngle(enabled: Boolean, phaseSeed: Int): Float {
 @Composable
 fun EditModeTopBar(
     onAddWidget: () -> Unit,
+    onOpenCustomize: () -> Unit,
     onOpenWalls: () -> Unit,
-    onOpenStudio: () -> Unit,
     onDone: () -> Unit
 ) {
     val snapshot = LocalThemeSnapshot.current
@@ -92,12 +92,26 @@ fun EditModeTopBar(
                     .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
                     .clickable(onClick = onAddWidget)
                     .testTag("add_widget_button")
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Add Widget", tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(3.dp))
                 Text("Widget", color = Color.White, style = textStyles.caption1)
+            }
+
+            Row(
+                modifier = Modifier
+                    .glassPressScale()
+                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                    .clickable(onClick = onOpenCustomize)
+                    .testTag("edit_customize_button")
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Customize Icons", tint = Color.White, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Customize", color = Color.White, style = textStyles.caption1)
             }
 
             Row(
@@ -112,20 +126,6 @@ fun EditModeTopBar(
                 Icon(Icons.Rounded.Wallpaper, contentDescription = "Wallpapers", tint = Color.White, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Walls", color = Color.White, style = textStyles.caption1)
-            }
-
-            Row(
-                modifier = Modifier
-                    .glassPressScale()
-                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
-                    .clickable(onClick = onOpenStudio)
-                    .testTag("edit_studio_button")
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Customize Studio", tint = Color.White, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Studio", color = Color.White, style = textStyles.caption1)
             }
         }
 
