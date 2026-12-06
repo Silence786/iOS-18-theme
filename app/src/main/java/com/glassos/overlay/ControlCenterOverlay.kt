@@ -12,10 +12,12 @@ import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,19 +67,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.glassos.data.SettingsStore
+import com.glassos.glass.BlurredBackdropLayer
 import com.glassos.glass.ControlCenterLayout
+import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
 import com.glassos.glass.ThemeMode
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
 
@@ -84,12 +97,33 @@ import com.glassos.util.Haptics
 fun ControlCenterOverlay(
     activeTiles: List<String>,
     settingsStore: SettingsStore,
+    useInternalBlurBackdrop: Boolean = true,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val snapshot = LocalThemeSnapshot.current
+    val isDark = LocalIsDarkTheme.current
     val textStyles = LocalGlassTextStyles.current
     val view = LocalView.current
+
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    val enterScale by animateFloatAsState(
+        targetValue = if (visible) 1f else 0.92f,
+        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
+        label = "cc_scale"
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+        label = "cc_alpha"
+    )
+    val slideY by animateFloatAsState(
+        targetValue = if (visible) 0f else -44f,
+        animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
+        label = "cc_slide"
+    )
 
     val audioManager = remember { context.getSystemService(AudioManager::class.java) }
     val maxVol = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15 }
@@ -126,14 +160,41 @@ fun ControlCenterOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
             .clickable(onClick = onClose)
-            .statusBarsPadding()
-            .padding(18.dp)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { _, dragAmount ->
+                    if (dragAmount < -45f) onClose()
+                }
+            }
     ) {
+        if (useInternalBlurBackdrop) {
+            BlurredBackdropLayer(
+                heavyBlur = true,
+                scrimAlpha = 0.42f,
+                extraBlurDp = 32.dp,
+                modifier = Modifier.alpha(enterAlpha)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(enterAlpha)
+                    .background(Color(0x66060912))
+            )
+        }
+
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(18.dp)
+                .graphicsLayer {
+                    scaleX = enterScale
+                    scaleY = enterScale
+                    alpha = enterAlpha
+                    translationY = slideY
+                }
                 .verticalScroll(rememberScrollState())
                 .clickable(enabled = false) {},
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -143,13 +204,23 @@ fun ControlCenterOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Control Center", color = Color.White, style = textStyles.title2)
-                Text(
-                    "Close",
-                    color = snapshot.effectiveAccentColor(),
-                    style = textStyles.headline,
-                    modifier = Modifier.clickable(onClick = onClose).padding(8.dp)
-                )
+                Column {
+                    Text("Control Center", color = Color.White, style = textStyles.title2)
+                    Text(
+                        stringResource(R.string.developed_by_silence),
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = textStyles.caption2
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .glassPressScale()
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text("Close", color = snapshot.effectiveAccentColor(), style = textStyles.headline)
+                }
             }
 
             // Top row: Connectivity block + Media glass card
@@ -216,6 +287,7 @@ fun ControlCenterOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .height(148.dp)
+                        .glassPressScale(0.95f)
                         .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.SpaceBetween
@@ -305,11 +377,12 @@ fun ControlCenterOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     rowTiles.forEach { tileKey ->
-                        val tile = resolveTileInfo(tileKey, torchOn, batterySaverOn, snapshot.themeMode == ThemeMode.DARK)
+                        val tile = resolveTileInfo(tileKey, torchOn, batterySaverOn, isDark)
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(62.dp)
+                                .glassPressScale()
                                 .liquidGlass(
                                     cornerRadius = GlassRadii.large,
                                     tintLevel = if (tile.active) GlassTintLevel.THICK else GlassTintLevel.REGULAR,
@@ -330,7 +403,7 @@ fun ControlCenterOverlay(
                                                 }
                                             }
                                             "dark_mode" -> {
-                                                val next = if (snapshot.themeMode == ThemeMode.DARK) ThemeMode.LIGHT else ThemeMode.DARK
+                                                val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
                                                 settingsStore.update { it.copy(themeMode = next) }
                                             }
                                             "rotation" -> openPanelOrSettings(context, Settings.ACTION_DISPLAY_SETTINGS)
@@ -416,6 +489,7 @@ private fun ConnectivityCircle(
     Box(
         modifier = Modifier
             .size(50.dp)
+            .glassPressScale()
             .clip(CircleShape)
             .background(
                 if (active) snapshot.effectiveAccentColor()

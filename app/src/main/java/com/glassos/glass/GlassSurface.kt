@@ -3,12 +3,15 @@ package com.glassos.glass
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -18,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -29,22 +31,18 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.cos
-import kotlin.math.sin
 
 val LocalThemeSnapshot = compositionLocalOf { ThemeSnapshot() }
 val LocalGlassEngine = compositionLocalOf<GlassEngine?> { null }
+val LocalIsDarkTheme = compositionLocalOf { true }
 val LocalGlassTextStyles = compositionLocalOf {
-    GlassTypography.buildScale(FontChoice.INTER, 1.0f, boldText = false, trackingOffset = 0f)
+    GlassTypography.buildScale(FontChoice.IOS_PRO, 1.0f, boldText = false, trackingOffset = 0f)
 }
 
 @Composable
@@ -71,12 +69,45 @@ fun GlassThemeProvider(
         if (snapshot.tiltSheenEnabled) engine.startSensorsIfAvailable() else engine.stopSensors()
     }
 
-    CompositionLocalProvider(
-        LocalThemeSnapshot provides snapshot,
-        LocalGlassEngine provides engine,
-        LocalGlassTextStyles provides textStyles,
-        content = content
-    )
+    val isDark = snapshot.isDarkResolved(isSystemInDarkTheme())
+    val accent = snapshot.effectiveAccentColor()
+    val colorScheme = if (!isDark) {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            secondary = accent,
+            onSecondary = Color.White,
+            surface = Color(0xFF1A2034),
+            onSurface = Color.White,
+            background = Color(0xFF0A1022),
+            onBackground = Color.White,
+            surfaceVariant = Color(0xFF232B45),
+            onSurfaceVariant = Color(0xFFDCE3F5)
+        )
+    } else {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = Color.White,
+            secondary = accent,
+            onSecondary = Color.White,
+            surface = Color(0xFF0B0E18),
+            onSurface = Color.White,
+            background = Color(0xFF04060D),
+            onBackground = Color.White,
+            surfaceVariant = Color(0xFF141928),
+            onSurfaceVariant = Color(0xFFD2DAEE)
+        )
+    }
+
+    MaterialTheme(colorScheme = colorScheme) {
+        CompositionLocalProvider(
+            LocalThemeSnapshot provides snapshot,
+            LocalGlassEngine provides engine,
+            LocalIsDarkTheme provides isDark,
+            LocalGlassTextStyles provides textStyles,
+            content = content
+        )
+    }
 }
 
 fun Modifier.liquidGlass(
@@ -88,7 +119,7 @@ fun Modifier.liquidGlass(
 ): Modifier = composed {
     val snapshot = LocalThemeSnapshot.current
     val engine = LocalGlassEngine.current
-    val density = LocalDensity.current
+    val isDark = LocalIsDarkTheme.current
     val preset = presetOverride ?: snapshot.glassPreset
 
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -96,81 +127,60 @@ fun Modifier.liquidGlass(
     val quality by (engine?.qualityManager?.effectiveQuality?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(EffectiveQuality.HIGH) })
 
-    val canUseLivePanel = remember(useLiveBlur, snapshot.maxLiveBlurPanels) {
-        if (!useLiveBlur || engine == null) false
-        else engine.qualityManager.registerLiveBlurPanel(snapshot.maxLiveBlurPanels)
-    }
-    DisposableEffect(canUseLivePanel) {
-        onDispose {
-            if (canUseLivePanel) engine?.qualityManager?.unregisterLiveBlurPanel()
-        }
-    }
-
     val scaledRadius = cornerRadius * snapshot.cornerScale
     val shape: Shape = RoundedCornerShape(scaledRadius)
     val isSolidFallback = snapshot.reduceTransparency || preset == GlassPreset.SOLID
 
     val resolvedTintColor = when {
-        isSolidFallback -> if (snapshot.themeMode == ThemeMode.LIGHT) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
-        preset == GlassPreset.DARK_SMOKE -> Color(0xFF101218)
+        isSolidFallback -> if (isDark) Color(0xFF10131C) else Color(0xFF1E263B)
+        preset == GlassPreset.DARK_SMOKE -> Color(0xFF080A12)
         preset == GlassPreset.TINTED -> accentTint ?: snapshot.effectiveAccentColor()
-        preset == GlassPreset.CLEAR_GLASS -> Color.White
-        else -> if (snapshot.themeMode == ThemeMode.LIGHT) Color(0xFFF8FAFF) else Color(0xFF1B2030)
+        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF101628) else Color(0xFF243356)
+        else -> if (isDark) Color(0xFF0C101C) else Color(0xFF1C2744)
     }
 
     val effectiveAlpha = when {
-        isSolidFallback -> 0.98f
-        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.35f).coerceIn(0.04f, 0.25f)
-        preset == GlassPreset.FROSTED -> (snapshot.tintOpacity * 1.35f + tintLevel.tintAlpha * 0.5f).coerceIn(0.18f, 0.72f)
-        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.45f).coerceIn(0.32f, 0.78f)
-        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 1.15f).coerceIn(0.18f, 0.58f)
-        else -> ((snapshot.tintOpacity + tintLevel.tintAlpha) * 0.5f).coerceIn(0.12f, 0.65f)
+        isSolidFallback -> 0.96f
+        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.65f + 0.14f).coerceIn(0.18f, 0.42f)
+        preset == GlassPreset.FROSTED -> (snapshot.tintOpacity * 1.35f + tintLevel.tintAlpha * 0.55f).coerceIn(0.32f, 0.78f)
+        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.45f + 0.25f).coerceIn(0.45f, 0.84f)
+        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 1.15f + 0.12f).coerceIn(0.24f, 0.62f)
+        else -> ((snapshot.tintOpacity + tintLevel.tintAlpha) * 0.65f + 0.14f).coerceIn(0.26f, 0.76f)
     } * if (snapshot.increaseContrast) 1.25f else 1f
 
-    val blurPx = with(density) {
-        ((snapshot.blurRadiusDp + tintLevel.blurRadiusDp) * 0.5f).dp.toPx()
-    }
-    val cornerPx = with(density) { scaledRadius.toPx() }
     val rimWidthDp = (snapshot.rimThicknessDp * if (snapshot.increaseContrast) 1.4f else 1f).dp
-    val rimAlpha = if (isSolidFallback) 0.22f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
+    val rimAlpha = if (isSolidFallback) 0.25f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
 
     val outerShadowElevation = if (snapshot.outerShadowStrength > 0.02f) {
         (snapshot.outerShadowStrength * 14f).dp
     } else 0.dp
 
+    val topGlossAlpha = if (isSolidFallback) 0.06f else (0.14f * snapshot.specularRimIntensity).coerceIn(0.04f, 0.24f)
+    val baseAlpha = effectiveAlpha.coerceIn(0.16f, 0.96f)
+
+    // Note: Background blur is handled by BlurredBackdropLayer / Window blurBehind so
+    // Modifier.liquidGlass never blurs foreground text, buttons, or icons inside the card.
     this
         .onSizeChanged { size = it }
         .shadow(
             elevation = outerShadowElevation,
             shape = shape,
             ambientColor = Color.Black.copy(alpha = 0.28f * snapshot.outerShadowStrength),
-            spotColor = Color.Black.copy(alpha = 0.32f * snapshot.outerShadowStrength)
+            spotColor = Color.Black.copy(alpha = 0.34f * snapshot.outerShadowStrength)
         )
         .clip(shape)
-        .graphicsLayer {
-            if (!isSolidFallback && canUseLivePanel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && engine != null) {
-                val effect = engine.buildBlurAndColorRenderEffect(
-                    blurPx = blurPx,
-                    saturation = snapshot.saturationBoost,
-                    brightnessShift = snapshot.brightnessShift,
-                    refractionStrength = if (preset == GlassPreset.LIQUID) snapshot.refractionStrength else 0f,
-                    chromaticAberration = if (preset == GlassPreset.LIQUID) snapshot.chromaticAberration else 0f,
-                    cornerRadiusPx = cornerPx,
-                    widthPx = size.width.toFloat(),
-                    heightPx = size.height.toFloat(),
-                    tilt = if (snapshot.tiltSheenEnabled) tilt * snapshot.tiltSheenSensitivity else Offset.Zero,
-                    quality = quality
+        .background(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    resolvedTintColor.copy(alpha = baseAlpha).compositeOverHighlight(topGlossAlpha),
+                    resolvedTintColor.copy(alpha = (baseAlpha + 0.08f).coerceIn(0.20f, 0.96f))
                 )
-                if (effect != null) {
-                    renderEffect = effect.asComposeRenderEffect()
-                }
-            }
-        }
-        .background(resolvedTintColor.copy(alpha = effectiveAlpha.coerceIn(0.04f, 0.98f)))
+            )
+        )
         .drawWithContent {
-            drawContent()
             if (!isSolidFallback) {
-                // Specular moving sheen driven by tilt
+                val cornerPx = scaledRadius.toPx()
+                // Subtle liquid top sheen behind content
                 if (snapshot.tiltSheenEnabled && preset == GlassPreset.LIQUID && quality != EffectiveQuality.BATTERY) {
                     val sheenCenter = Offset(
                         x = size.width * (0.35f + tilt.x * snapshot.tiltSheenSensitivity * 0.3f),
@@ -179,59 +189,81 @@ fun Modifier.liquidGlass(
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.16f * snapshot.specularRimIntensity),
+                                Color.White.copy(alpha = 0.11f * snapshot.specularRimIntensity),
                                 Color.Transparent
                             ),
                             center = sheenCenter,
-                            radius = (size.width.coerceAtLeast(size.height) * 0.75f).coerceAtLeast(1f)
+                            radius = (size.width.coerceAtLeast(size.height) * 0.78f).coerceAtLeast(1f)
                         )
                     )
                 }
 
-                // Soft inner shadow along bottom-right
+                if (accentTint != null && preset != GlassPreset.TINTED) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                accentTint.copy(alpha = 0.20f),
+                                accentTint.copy(alpha = 0.06f)
+                            )
+                        )
+                    )
+                }
+
+                // Soft inner edge depth behind content
                 if (snapshot.innerShadowStrength > 0.02f) {
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.Transparent,
+                                Color.White.copy(alpha = 0.09f * snapshot.specularRimIntensity),
                                 Color.Black.copy(alpha = 0.22f * snapshot.innerShadowStrength)
                             ),
                             start = Offset(0f, 0f),
                             end = Offset(this.size.width, this.size.height)
                         ),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = Stroke(width = rimWidthDp.toPx() * 2f)
+                        style = Stroke(width = rimWidthDp.toPx() * 1.5f)
                     )
                 }
 
-                // 2% anti-banding noise overlay on Ultra/High quality
+                // Subtle anti-banding grain behind text
                 if (snapshot.grainAmount > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    engine != null && quality >= EffectiveQuality.HIGH
+                    engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur
                 ) {
                     try {
                         val noiseShader = engine.obtainNoiseShader()
                         noiseShader.setFloatUniform("uAmount", snapshot.grainAmount)
                         noiseShader.setFloatUniform("uSeed", 1.37f)
-                        drawRect(brush = ShaderBrush(noiseShader), alpha = 0.5f)
+                        drawRect(brush = ShaderBrush(noiseShader), alpha = 0.25f)
                     } catch (_: Throwable) {
                     }
                 }
             }
+            drawContent()
         }
         .border(
             width = rimWidthDp,
             brush = Brush.linearGradient(
                 colors = listOf(
                     Color.White.copy(alpha = (0.72f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.18f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.04f * rimAlpha).coerceIn(0f, 1f)),
-                    Color.White.copy(alpha = (0.30f * rimAlpha).coerceIn(0f, 1f))
+                    Color.White.copy(alpha = (0.20f * rimAlpha).coerceIn(0f, 1f)),
+                    Color.White.copy(alpha = (0.06f * rimAlpha).coerceIn(0f, 1f)),
+                    Color.White.copy(alpha = (0.34f * rimAlpha).coerceIn(0f, 1f))
                 ),
                 start = Offset.Zero,
                 end = Offset(size.width.toFloat().coerceAtLeast(1f), size.height.toFloat().coerceAtLeast(1f))
             ),
             shape = shape
         )
+}
+
+private fun Color.compositeOverHighlight(highlightAlpha: Float): Color {
+    val a = highlightAlpha.coerceIn(0f, 0.4f)
+    return Color(
+        red = (red * (1f - a) + a).coerceIn(0f, 1f),
+        green = (green * (1f - a) + a).coerceIn(0f, 1f),
+        blue = (blue * (1f - a) + a).coerceIn(0f, 1f),
+        alpha = alpha
+    )
 }
 
 @Composable

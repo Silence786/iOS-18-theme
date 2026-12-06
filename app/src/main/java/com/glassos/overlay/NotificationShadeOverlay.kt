@@ -3,6 +3,7 @@ package com.glassos.overlay
 import android.app.PendingIntent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,10 +26,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.glassos.glass.BlurredBackdropLayer
+import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
@@ -114,18 +126,42 @@ fun NotificationShadeOverlay(
 ) {
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    val slideY by animateFloatAsState(
+        targetValue = if (visible) 0f else -60f,
+        animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
+        label = "shade_slide"
+    )
+    val alphaAnim by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+        label = "shade_alpha"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
             .clickable(onClick = onDismiss)
-            .statusBarsPadding()
-            .padding(16.dp)
     ) {
+        BlurredBackdropLayer(
+            heavyBlur = true,
+            scrimAlpha = 0.46f,
+            extraBlurDp = 30.dp,
+            modifier = Modifier.graphicsLayer { alpha = alphaAnim }
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .graphicsLayer {
+                    alpha = alphaAnim
+                    translationY = slideY
+                }
                 .clickable(enabled = false) {}
         ) {
             Row(
@@ -133,7 +169,14 @@ fun NotificationShadeOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Notification Center", color = Color.White, style = textStyles.title2)
+                Column {
+                    Text("Notification Center", color = Color.White, style = textStyles.title2)
+                    Text(
+                        stringResource(R.string.developed_by_silence),
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = textStyles.caption2
+                    )
+                }
                 Text(
                     "Done",
                     color = snapshot.effectiveAccentColor(),

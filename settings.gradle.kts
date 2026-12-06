@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "GlassOS 18"
+rootProject.name = "Silence iOS 18"
 
 include(":app")

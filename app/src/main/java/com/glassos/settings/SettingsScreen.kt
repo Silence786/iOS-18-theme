@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.QrCode2
@@ -70,7 +71,9 @@ import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassSystemColors
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.ThemeMode
 import com.glassos.glass.ThemeSnapshot
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
@@ -207,6 +210,47 @@ fun SettingsScreen(
                     )
                 }
 
+                item {
+                    val isDark = LocalIsDarkTheme.current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Color(0xFF1C1C1E)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.DarkMode, contentDescription = "Dark Mode", tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(19.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Dark Mode", color = Color.White, style = textStyles.headline)
+                                Text(
+                                    if (isDark) "OLED Dark active" else "Light Glass active",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    style = textStyles.caption1
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = isDark,
+                            onCheckedChange = { checked ->
+                                viewModel.applySettingUpdate {
+                                    it.copy(themeMode = if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
+                                }
+                            }
+                        )
+                    }
+                }
+
                 items(SettingsCategory.entries, key = { it.name }) { cat ->
                     Row(
                         modifier = Modifier
@@ -233,6 +277,14 @@ fun SettingsScreen(
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
                     }
+                }
+                item {
+                    Text(
+                        text = "Silence iOS 18 · Developed by Silence",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = textStyles.caption1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                    )
                 }
                 item { Spacer(Modifier.height(90.dp)) }
             }
@@ -683,10 +735,15 @@ private fun AboutAndPrivacyPanel(onVersionTap: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            "GlassOS 18 · Version 1.0.0",
+            "Silence iOS 18 · Version 1.0.0",
             color = Color.White,
             style = textStyles.title3,
             modifier = Modifier.clickable(onClick = onVersionTap)
+        )
+        Text(
+            "Developed by Silence",
+            color = LocalThemeSnapshot.current.effectiveAccentColor(),
+            style = textStyles.headline
         )
         Text("Tap version 7 times to open the hidden Developer FPS menu.", color = Color.White.copy(alpha = 0.6f), style = textStyles.caption1)
         Text(

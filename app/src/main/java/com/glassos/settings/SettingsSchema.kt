@@ -584,6 +584,15 @@ object SettingsSchema {
             setter = { s, v -> s.copy(dynamicIslandScale = v) }
         ),
         SettingItem.Toggle(
+            key = "lock_screen_overlay",
+            category = SettingsCategory.CONTROL_CENTER,
+            title = "iOS Lock Screen & Dynamic Island on Wake",
+            subtitle = "Show Liquid Glass lock screen & animated Dynamic Island on screen wake",
+            keywords = "lock screen dynamic island wake",
+            getter = { it.lockScreenOverlayEnabled },
+            setter = { s, v -> s.copy(lockScreenOverlayEnabled = v) }
+        ),
+        SettingItem.Toggle(
             key = "swipe_down_shade",
             category = SettingsCategory.CONTROL_CENTER,
             title = "Glass Notification Shade on Home Swipe",

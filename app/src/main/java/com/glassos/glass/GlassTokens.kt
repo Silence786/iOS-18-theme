@@ -89,14 +89,17 @@ enum class ThemeMode(val label: String) {
 
 @Serializable
 enum class FontChoice(val label: String) {
+    IOS_PRO("iPhone SF Pro"),
+    IOS_ROUNDED("iPhone Rounded"),
     INTER("Inter"),
-    ROBOTO_FLEX("Roboto Flex"),
     OUTFIT("Outfit"),
+    ROBOTO_FLEX("Roboto Flex"),
     SYSTEM("System Sans")
 }
 
 @Serializable
 enum class IconStyle(val label: String) {
+    IOS_DARK("iOS 18 Dark"),
     LIQUID_GLASS("Liquid Glass"),
     FROSTED_TILE("Frosted Tile"),
     TINTED_MONO("Tinted Monochrome"),
@@ -148,6 +151,12 @@ enum class ControlCenterLayout(val label: String) {
 }
 
 object GlassFonts {
+    val IosProFamily: FontFamily by lazy {
+        FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
+    }
+    val IosRoundedFamily: FontFamily by lazy {
+        FontFamily(Font(R.font.nunito, FontWeight.Normal))
+    }
     val InterFamily: FontFamily by lazy {
         FontFamily(Font(R.font.inter, FontWeight.Normal))
     }
@@ -156,6 +165,8 @@ object GlassFonts {
     }
 
     fun resolve(choice: FontChoice): FontFamily = when (choice) {
+        FontChoice.IOS_PRO -> IosProFamily
+        FontChoice.IOS_ROUNDED -> IosRoundedFamily
         FontChoice.INTER -> InterFamily
         FontChoice.OUTFIT -> OutfitFamily
         FontChoice.ROBOTO_FLEX -> FontFamily.SansSerif
@@ -303,7 +314,7 @@ data class ThemeSnapshot(
     val tiltSheenEnabled: Boolean = true,
     val tiltSheenSensitivity: Float = 0.65f,
     val cornerScale: Float = 1.0f,
-    val fontChoice: FontChoice = FontChoice.INTER,
+    val fontChoice: FontChoice = FontChoice.IOS_PRO,
     val fontScale: Float = 1.0f,
     val boldText: Boolean = false,
     val trackingOffset: Float = 0f,
@@ -338,7 +349,7 @@ data class ThemeSnapshot(
     val orientationMode: String = "portrait",
 
     // Icons
-    val iconStyle: IconStyle = IconStyle.LIQUID_GLASS,
+    val iconStyle: IconStyle = IconStyle.IOS_DARK,
     val iconShape: IconShape = IconShape.SQUIRCLE,
     val squircleExponent: Float = 4.2f,
     val iconGloss: Float = 0.75f,
@@ -352,7 +363,7 @@ data class ThemeSnapshot(
     val activeAppIconAlias: String = "default",
 
     // Wallpaper
-    val activeWallpaperId: String = "curated_aurora_1",
+    val activeWallpaperId: String = "curated_1",
     val activeWallpaperTarget: String = "both",
     val wallpaperAutoChangeHours: Int = 0,
     val liveWallpaperMode: String = "mesh_gradient",
@@ -370,6 +381,10 @@ data class ThemeSnapshot(
     val dynamicIslandScale: Float = 1.0f,
     val dynamicIslandOffsetX: Float = 0f,
     val dynamicIslandOffsetY: Float = 0f,
+    val lockScreenOverlayEnabled: Boolean = true,
+    val lockClockColorHex: Long = 0xFFFFFFFF,
+    val lockClockFontChoice: FontChoice = FontChoice.IOS_ROUNDED,
+    val lockClockBold: Boolean = true,
     val swipeDownNotificationShade: Boolean = true,
     val gestureSwipeUp: String = "home",
     val gestureSwipeDownLeft: String = "notifications",

@@ -68,6 +68,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.glassos.data.SettingsStore
@@ -428,6 +431,7 @@ fun WallpaperHubScreen(
                 preloadedBitmap = previewBitmap,
                 repository = repository,
                 applier = applier,
+                settingsStore = settingsStore,
                 onDismiss = {
                     previewItem = null
                     previewBitmap = null
@@ -453,20 +457,50 @@ private fun WallpaperGridCard(
             .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
             .clickable(onClick = onClick)
     ) {
-        if (item.isProcedural) {
-            val cols = item.paletteColors.map { Color(it) }.ifEmpty { listOf(Color(0xFF0A1026), Color(0xFF0A84FF)) }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.linearGradient(cols))
-            )
-        } else {
-            AsyncImage(
-                model = item.thumbUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        when {
+            item.drawableResId != 0 -> {
+                Image(
+                    painter = painterResource(id = item.drawableResId),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            item.isProcedural -> {
+                val cols = item.paletteColors.map { Color(it) }.ifEmpty { listOf(Color(0xFF060B1A), Color(0xFF0A84FF)) }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(brush = Brush.linearGradient(cols))
+                    val w = size.width
+                    val h = size.height
+                    for (layer in 0 until 3) {
+                        val c1 = cols[layer % cols.size]
+                        val c2 = cols[(layer + 1) % cols.size]
+                        val yBase = h * (0.28f + layer * 0.22f)
+                        val amp = h * 0.10f
+                        val p = Path().apply {
+                            moveTo(0f, h)
+                            lineTo(0f, yBase)
+                            cubicTo(w * 0.3f, yBase - amp, w * 0.7f, yBase + amp, w, yBase - amp * 0.3f)
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(p, brush = Brush.linearGradient(listOf(c1.copy(alpha = 0.85f), c2.copy(alpha = 0.95f))))
+                        val edge = Path().apply {
+                            moveTo(0f, yBase)
+                            cubicTo(w * 0.3f, yBase - amp, w * 0.7f, yBase + amp, w, yBase - amp * 0.3f)
+                        }
+                        drawPath(edge, color = Color.White.copy(alpha = 0.45f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f))
+                    }
+                }
+            }
+            else -> {
+                AsyncImage(
+                    model = item.thumbUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         IconButton(
@@ -499,6 +533,7 @@ private fun WallpaperPreviewEditorDialog(
     preloadedBitmap: Bitmap?,
     repository: WallpaperRepository,
     applier: WallpaperApplier,
+    settingsStore: SettingsStore,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -513,7 +548,7 @@ private fun WallpaperPreviewEditorDialog(
 
     LaunchedEffect(item.id) {
         if (workingBmp == null) {
-            workingBmp = if (item.isProcedural) {
+            workingBmp = if (item.isProcedural || item.drawableResId != 0) {
                 repository.renderProceduralBitmap(item)
             } else {
                 repository.downloadImageBitmap(item.fullUrl).getOrNull()
@@ -636,6 +671,7 @@ private fun WallpaperPreviewEditorDialog(
                                     )
                                     isApplying = false
                                     if (res.isSuccess) {
+                                        settingsStore.update { it.copy(activeWallpaperId = item.id) }
                                         repository.recordApplied(item)
                                         Toast.makeText(context, "Applied to $label", Toast.LENGTH_SHORT).show()
                                         onDismiss()

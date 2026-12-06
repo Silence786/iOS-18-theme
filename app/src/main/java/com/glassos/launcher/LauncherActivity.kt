@@ -1,16 +1,25 @@
 package com.glassos.launcher
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,22 +29,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassos.GlassApp
 import com.glassos.access.GlassAccessibilityService
+import com.glassos.glass.BlurredBackdropLayer
+import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassThemeProvider
+import com.glassos.overlay.ControlCenterOverlay
 import com.glassos.overlay.GlassNotificationListenerService
 import com.glassos.overlay.NotificationShadeOverlay
 import com.glassos.overlay.OverlayService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class LauncherActivity : AppCompatActivity() {
 
     private lateinit var viewModel: LauncherViewModel
+    private val isLaunchingApp = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,16 +97,43 @@ class LauncherActivity : AppCompatActivity() {
             val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
             val notificationCounts by GlassNotificationListenerService.badgeCounts.collectAsStateWithLifecycle()
             val notifications by GlassNotificationListenerService.notifications.collectAsStateWithLifecycle()
+            val permState by c.permissionManager.state.collectAsStateWithLifecycle()
+            val ccTiles by c.settingsStore.ccTiles.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
+
+            var isControlCenterOpen by remember { mutableStateOf(false) }
+
+            val roleLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                c.permissionManager.refresh()
+            }
+
+            LifecycleResumeEffect(Unit) {
+                isLaunchingApp.value = false
+                c.permissionManager.refresh()
+                onPauseOrDispose { }
+            }
 
             LaunchedEffect(Unit) {
                 c.settingsStore.markLauncherHealthy()
                 c.glassEngine.backdropCache.refreshFromSystemOrFallback()
+                c.permissionManager.refresh()
+                if (Settings.canDrawOverlays(this@LauncherActivity)) {
+                    val svc = Intent(this@LauncherActivity, OverlayService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        runCatching { startForegroundService(svc) }
+                    } else {
+                        runCatching { startService(svc) }
+                    }
+                }
             }
 
             BackHandler(
-                enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen || isWidgetGalleryOpen || isPageOverviewOpen || quickActionItem != null
+                enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen || isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen || quickActionItem != null
             ) {
                 when {
+                    isControlCenterOpen -> isControlCenterOpen = false
                     quickActionItem != null -> viewModel.setQuickActionItem(null)
                     isSearchOpen -> viewModel.setSearchOpen(false)
                     isShadeOpen -> viewModel.setNotificationShadeOpen(false)
@@ -96,80 +145,140 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             GlassThemeProvider(snapshot = snapshot, engine = c.glassEngine) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    HomeScreen(
-                        pages = pages,
-                        homeItems = homeItems,
-                        folders = folders,
-                        installedApps = installedApps,
-                        iconBitmaps = iconBitmaps,
-                        hiddenApps = hiddenApps,
-                        lockedApps = lockedApps,
-                        notificationCounts = notificationCounts,
-                        weatherState = weather,
-                        notesText = notes,
-                        isEditMode = isEditMode,
-                        openFolderId = openFolderId,
-                        isSearchOpen = isSearchOpen,
-                        isWidgetGalleryOpen = isWidgetGalleryOpen,
-                        isPageOverviewOpen = isPageOverviewOpen,
-                        quickActionItem = quickActionItem,
-                        recentSearches = recentSearches,
-                        onNotesChange = { c.settingsStore.updateNotesWidget(it) },
-                        onLaunchApp = { appInfo ->
-                            viewModel.launchApp(appInfo.packageName, appInfo.className, appInfo.userHandle)
-                        },
-                        onLaunchHomeItem = { item ->
-                            viewModel.launchApp(item.packageName, item.className)
-                        },
-                        onSetEditMode = viewModel::setEditMode,
-                        onOpenFolder = viewModel::openFolder,
-                        onRenameFolder = viewModel::renameFolder,
-                        onMoveOutFolder = viewModel::moveOutOfFolder,
-                        onRemoveHomeItem = viewModel::removeItemFromHome,
-                        onSetSearchOpen = viewModel::setSearchOpen,
-                        onSetWidgetGalleryOpen = viewModel::setWidgetGalleryOpen,
-                        onSetPageOverviewOpen = viewModel::setPageOverviewOpen,
-                        onSetQuickActionItem = viewModel::setQuickActionItem,
-                        onAddBuiltInWidget = viewModel::addBuiltInWidget,
-                        onTogglePageVisibility = viewModel::togglePageVisibility,
-                        onAddPage = viewModel::addPage,
-                        onOpenControlCenter = {
-                            if (android.provider.Settings.canDrawOverlays(this@LauncherActivity)) {
-                                startService(
-                                    Intent(this@LauncherActivity, OverlayService::class.java).apply {
-                                        action = OverlayService.ACTION_SHOW_CONTROL_CENTER
-                                    }
-                                )
-                            } else {
-                                Toast.makeText(
-                                    this@LauncherActivity,
-                                    "Grant Overlay permission in GlassOS Settings to open Control Center",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        onOpenNotificationShade = { viewModel.setNotificationShadeOpen(true) },
-                        onDoubleTapLock = {
-                            if (!GlassAccessibilityService.triggerLockScreen()) {
-                                Toast.makeText(
-                                    this@LauncherActivity,
-                                    "Enable GlassOS Accessibility Service to lock screen on double-tap",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        onAddRecentSearch = c.settingsStore::addRecentSearch,
-                        onClearRecentSearches = c.settingsStore::clearRecentSearches,
-                        onOpenAppInfo = viewModel::openAppInfo,
-                        onRequestUninstall = viewModel::requestUninstall,
-                        onShareApp = viewModel::shareApp,
-                        onPinGlassShortcut = viewModel::pinGlassShortcutToOtherLauncher,
-                        onLaunchShortcut = viewModel::launchShortcut,
-                        getAppShortcuts = viewModel::getAppShortcuts
-                    )
+                val overlayActive = isControlCenterOpen || isShadeOpen
+                val launchAnim by isLaunchingApp
+                val homeScale by animateFloatAsState(
+                    targetValue = when {
+                        launchAnim -> 0.90f
+                        overlayActive -> 0.93f
+                        else -> 1f
+                    },
+                    animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
+                    label = "home_scale"
+                )
+                val homeBlurDp by animateDpAsState(
+                    targetValue = if (overlayActive && !snapshot.reduceTransparency) 24.dp else 0.dp,
+                    animationSpec = tween(220),
+                    label = "home_blur"
+                )
 
-                    if (isShadeOpen) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Wallpaper Layer + Home Screen (zooms & blurs smoothly when Control Center / Shade opens)
+                    val homeModifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = homeScale
+                            scaleY = homeScale
+                            alpha = if (launchAnim) 0.72f else 1f
+                        }
+                        .let { mod ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && homeBlurDp > 0.dp) {
+                                mod.blur(homeBlurDp)
+                            } else mod
+                        }
+
+                    Box(modifier = homeModifier) {
+                        BlurredBackdropLayer(
+                            heavyBlur = false,
+                            scrimAlpha = 0.08f,
+                            extraBlurDp = 0.dp
+                        )
+
+                        HomeScreen(
+                            pages = pages,
+                            homeItems = homeItems,
+                            folders = folders,
+                            installedApps = installedApps,
+                            iconBitmaps = iconBitmaps,
+                            hiddenApps = hiddenApps,
+                            lockedApps = lockedApps,
+                            notificationCounts = notificationCounts,
+                            weatherState = weather,
+                            notesText = notes,
+                            isEditMode = isEditMode,
+                            isDefaultLauncher = permState.isDefaultLauncher,
+                            openFolderId = openFolderId,
+                            isSearchOpen = isSearchOpen,
+                            isWidgetGalleryOpen = isWidgetGalleryOpen,
+                            isPageOverviewOpen = isPageOverviewOpen,
+                            quickActionItem = quickActionItem,
+                            recentSearches = recentSearches,
+                            onNotesChange = { c.settingsStore.updateNotesWidget(it) },
+                            onLaunchApp = { appInfo, rect ->
+                                scope.launch {
+                                    isLaunchingApp.value = true
+                                    delay(90L)
+                                    viewModel.launchApp(appInfo.packageName, appInfo.className, appInfo.userHandle, rect)
+                                }
+                            },
+                            onLaunchHomeItem = { item, rect ->
+                                scope.launch {
+                                    isLaunchingApp.value = true
+                                    delay(90L)
+                                    viewModel.launchApp(item.packageName, item.className, sourceBounds = rect)
+                                }
+                            },
+                            onRequestSetDefaultLauncher = {
+                                runCatching { roleLauncher.launch(c.permissionManager.buildDefaultLauncherIntent()) }
+                                    .onFailure {
+                                        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                                    }
+                            },
+                            onSetEditMode = viewModel::setEditMode,
+                            onOpenFolder = viewModel::openFolder,
+                            onRenameFolder = viewModel::renameFolder,
+                            onMoveOutFolder = viewModel::moveOutOfFolder,
+                            onRemoveHomeItem = viewModel::removeItemFromHome,
+                            onSetSearchOpen = viewModel::setSearchOpen,
+                            onSetWidgetGalleryOpen = viewModel::setWidgetGalleryOpen,
+                            onSetPageOverviewOpen = viewModel::setPageOverviewOpen,
+                            onSetQuickActionItem = viewModel::setQuickActionItem,
+                            onAddBuiltInWidget = viewModel::addBuiltInWidget,
+                            onTogglePageVisibility = viewModel::togglePageVisibility,
+                            onAddPage = viewModel::addPage,
+                            onOpenControlCenter = {
+                                // Always open smooth in-launcher Control Center with live background blur!
+                                isControlCenterOpen = true
+                            },
+                            onOpenNotificationShade = { viewModel.setNotificationShadeOpen(true) },
+                            onDoubleTapLock = {
+                                if (!GlassAccessibilityService.triggerLockScreen()) {
+                                    Toast.makeText(
+                                        this@LauncherActivity,
+                                        "Enable GlassOS Accessibility Service to lock screen on double-tap",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onAddRecentSearch = c.settingsStore::addRecentSearch,
+                            onClearRecentSearches = c.settingsStore::clearRecentSearches,
+                            onOpenAppInfo = viewModel::openAppInfo,
+                            onRequestUninstall = viewModel::requestUninstall,
+                            onShareApp = viewModel::shareApp,
+                            onPinGlassShortcut = viewModel::pinGlassShortcutToOtherLauncher,
+                            onLaunchShortcut = viewModel::launchShortcut,
+                            getAppShortcuts = viewModel::getAppShortcuts
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = isControlCenterOpen,
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(150))
+                    ) {
+                        ControlCenterOverlay(
+                            activeTiles = ccTiles,
+                            settingsStore = c.settingsStore,
+                            useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                            onClose = { isControlCenterOpen = false }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = isShadeOpen,
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(150))
+                    ) {
                         NotificationShadeOverlay(
                             notifications = notifications,
                             onDismiss = { viewModel.setNotificationShadeOpen(false) },
@@ -198,6 +307,11 @@ class LauncherActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isLaunchingApp.value = false
     }
 
     override fun onStart() {

@@ -3,6 +3,16 @@ package com.glassos.launcher
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.BatteryManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,11 +29,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,22 +45,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.glassos.glass.FontChoice
+import com.glassos.glass.GlassFonts
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
 import com.glassos.glass.liquidGlass
 import kotlinx.coroutines.delay
@@ -68,11 +88,15 @@ fun GlassBuiltInWidget(
 ) {
     val snapshot = LocalThemeSnapshot.current
     val radius = snapshot.widgetCornerRadiusDp.dp
+    val isWeather = kind == "weather"
 
     Box(
         modifier = modifier
-            .liquidGlass(cornerRadius = radius, tintLevel = GlassTintLevel.REGULAR)
-            .padding(14.dp)
+            .liquidGlass(
+                cornerRadius = radius,
+                tintLevel = if (isWeather) GlassTintLevel.ULTRA_THIN else GlassTintLevel.REGULAR
+            )
+            .let { if (isWeather) it else it.padding(14.dp) }
     ) {
         when (kind) {
             "clock" -> ClockGlassWidget()
@@ -88,50 +112,155 @@ fun GlassBuiltInWidget(
 
 @Composable
 fun ClockGlassWidget() {
+    val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
-    var now by remember { mutableStateOf(Calendar.getInstance()) }
-    LaunchedEffect(Unit) {
+    val isDark = LocalIsDarkTheme.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(snapshot.reduceMotion) {
+        val tickMs = if (snapshot.reduceMotion) 1000L else 50L
         while (true) {
-            now = Calendar.getInstance()
-            delay(1000L)
+            nowMillis = System.currentTimeMillis()
+            delay(tickMs)
         }
     }
-    val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now.time)
-    val dateStr = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now.time)
 
-    Row(
+    val cal = remember(nowMillis) {
+        Calendar.getInstance().apply { timeInMillis = nowMillis }
+    }
+    val timeStr = remember(cal.get(Calendar.MINUTE), cal.get(Calendar.HOUR_OF_DAY)) {
+        SimpleDateFormat("hh:mm", Locale.getDefault()).format(cal.time)
+    }
+    val amPm = remember(cal.get(Calendar.AM_PM)) {
+        SimpleDateFormat("a", Locale.getDefault()).format(cal.time).uppercase()
+    }
+    val dateStr = remember(cal.get(Calendar.DAY_OF_YEAR)) {
+        SimpleDateFormat("EEE · MMM d", Locale.getDefault()).format(cal.time).uppercase()
+    }
+
+    Column(
         modifier = Modifier.fillMaxSize(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column {
-            Text(dateStr, color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
-            Text(timeStr, color = Color.White, style = textStyles.title1)
-            Text("Local", color = Color.White.copy(alpha = 0.6f), style = textStyles.caption2)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = dateStr,
+                    color = Color(0xFFFF9F0A),
+                    style = textStyles.caption2.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = timeStr,
+                        color = Color.White,
+                        fontFamily = GlassFonts.resolve(FontChoice.IOS_ROUNDED),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 26.sp,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = amPm,
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = textStyles.caption2.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+            }
+
+            // Authentic iPhone iOS 18 Analog Dial with sweeping amber second hand
+            Canvas(modifier = Modifier.size(62.dp)) {
+                val r = size.minDimension / 2f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+
+                // Dial circle
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            if (isDark) Color(0xFF1E2028) else Color(0x33FFFFFF),
+                            if (isDark) Color(0xFF0E0F14) else Color(0x18FFFFFF)
+                        )
+                    ),
+                    radius = r
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.16f),
+                    radius = r,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f)
+                )
+
+                // 12 iOS hour tick marks
+                for (i in 0 until 12) {
+                    val deg = i * 30.0 - 90.0
+                    val rad = Math.toRadians(deg)
+                    val isCardinal = i % 3 == 0
+                    val innerR = r * if (isCardinal) 0.72f else 0.80f
+                    val outerR = r * 0.90f
+                    drawLine(
+                        color = Color.White.copy(alpha = if (isCardinal) 0.92f else 0.45f),
+                        start = Offset(cx + (innerR * cos(rad)).toFloat(), cy + (innerR * sin(rad)).toFloat()),
+                        end = Offset(cx + (outerR * cos(rad)).toFloat(), cy + (outerR * sin(rad)).toFloat()),
+                        strokeWidth = if (isCardinal) 2.5f else 1.4f,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                val secFloat = cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f
+                val minFloat = cal.get(Calendar.MINUTE) + secFloat / 60f
+                val hrFloat = (cal.get(Calendar.HOUR) + minFloat / 60f)
+
+                val hrRad = Math.toRadians((hrFloat * 30f - 90f).toDouble())
+                val minRad = Math.toRadians((minFloat * 6f - 90f).toDouble())
+                val secRad = Math.toRadians((secFloat * 6f - 90f).toDouble())
+
+                // Hour hand
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx, cy),
+                    end = Offset(cx + (r * 0.48f * cos(hrRad)).toFloat(), cy + (r * 0.48f * sin(hrRad)).toFloat()),
+                    strokeWidth = 4.2f,
+                    cap = StrokeCap.Round
+                )
+                // Minute hand
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx, cy),
+                    end = Offset(cx + (r * 0.74f * cos(minRad)).toFloat(), cy + (r * 0.74f * sin(minRad)).toFloat()),
+                    strokeWidth = 3.0f,
+                    cap = StrokeCap.Round
+                )
+                // Signature iOS sweeping orange second hand + tail
+                drawLine(
+                    color = Color(0xFFFF9F0A),
+                    start = Offset(cx - (r * 0.16f * cos(secRad)).toFloat(), cy - (r * 0.16f * sin(secRad)).toFloat()),
+                    end = Offset(cx + (r * 0.82f * cos(secRad)).toFloat(), cy + (r * 0.82f * sin(secRad)).toFloat()),
+                    strokeWidth = 1.6f,
+                    cap = StrokeCap.Round
+                )
+                drawCircle(color = Color(0xFFFF9F0A), radius = 3.2f, center = Offset(cx, cy))
+                drawCircle(color = Color(0xFF101116), radius = 1.4f, center = Offset(cx, cy))
+            }
         }
-        Canvas(modifier = Modifier.size(56.dp)) {
-            val r = size.minDimension / 2f
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            drawCircle(Color.White.copy(alpha = 0.16f), radius = r)
-            val hr = (now.get(Calendar.HOUR) + now.get(Calendar.MINUTE) / 60f) * 30f - 90f
-            val min = now.get(Calendar.MINUTE) * 6f - 90f
-            val hrRad = Math.toRadians(hr.toDouble())
-            val minRad = Math.toRadians(min.toDouble())
-            drawLine(
-                Color.White,
-                Offset(cx, cy),
-                Offset(cx + (r * 0.5f * cos(hrRad)).toFloat(), cy + (r * 0.5f * sin(hrRad)).toFloat()),
-                strokeWidth = 4f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                Color(0xFF0A84FF),
-                Offset(cx, cy),
-                Offset(cx + (r * 0.75f * cos(minRad)).toFloat(), cy + (r * 0.75f * sin(minRad)).toFloat()),
-                strokeWidth = 3f,
-                cap = StrokeCap.Round
-            )
+
+        // Bottom iOS status bar strip inside Clock widget
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Local Time", color = Color.White.copy(alpha = 0.82f), style = textStyles.caption2)
+            Text("Today · +0h", color = Color(0xFFFF9F0A), style = textStyles.caption2.copy(fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -140,24 +269,157 @@ fun ClockGlassWidget() {
 fun WeatherGlassWidget(weather: WeatherState) {
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
-    val temp = if (snapshot.weatherUnitCelsius) weather.tempCelsius else (weather.tempCelsius * 9 / 5) + 32
-    val unit = if (snapshot.weatherUnitCelsius) "°C" else "°F"
+    val isDark = LocalIsDarkTheme.current
+    val radius = snapshot.widgetCornerRadiusDp.dp
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.WbSunny, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(weather.city, color = Color.White, style = textStyles.footnote)
-        }
-        Text("$temp$unit", color = Color.White, style = textStyles.largeTitle)
-        Text(
-            "${weather.condition} · H:${weather.highCelsius}° L:${weather.lowCelsius}°",
-            color = Color.White.copy(alpha = 0.75f),
-            style = textStyles.caption2
+    val temp = if (snapshot.weatherUnitCelsius) weather.tempCelsius else (weather.tempCelsius * 9 / 5) + 32
+    val hi = if (snapshot.weatherUnitCelsius) weather.highCelsius else (weather.highCelsius * 9 / 5) + 32
+    val lo = if (snapshot.weatherUnitCelsius) weather.lowCelsius else (weather.lowCelsius * 9 / 5) + 32
+
+    val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val isNight = hour < 6 || hour >= 19 || isDark
+    val isRainy = weather.condition.contains("Rain", ignoreCase = true) || weather.condition.contains("Thunder", ignoreCase = true)
+
+    val skyColors = when {
+        isRainy -> listOf(Color(0xFF1D2C44), Color(0xFF2D4363), Color(0xFF192438))
+        isNight -> listOf(Color(0xFF0A1633), Color(0xFF152C5B), Color(0xFF1F427D))
+        else -> listOf(Color(0xFF1652A8), Color(0xFF2A78D9), Color(0xFF53A1EE))
+    }
+
+    val anim = rememberInfiniteTransition(label = "ios_weather")
+    val sunGlow by anim.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Reverse),
+        label = "sun_glow"
+    )
+
+    val hourLabels = remember(hour) {
+        listOf(
+            "Now",
+            "${(hour + 1) % 24}h",
+            "${(hour + 2) % 24}h",
+            "${(hour + 3) % 24}h"
         )
+    }
+    val hourlyTemps = remember(temp) {
+        listOf(temp, temp + 1, temp, temp - 1)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(radius))
+            .background(Brush.verticalGradient(skyColors))
+            .padding(13.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Row: City + Animated iOS Weather Sun/Cloud Graphic
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = weather.city,
+                            color = Color.White,
+                            style = textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.NearMe,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                    Text(
+                        text = "$temp°",
+                        color = Color.White,
+                        fontFamily = GlassFonts.resolve(FontChoice.IOS_PRO),
+                        fontWeight = FontWeight.Light,
+                        fontSize = 36.sp,
+                        lineHeight = 38.sp
+                    )
+                }
+
+                // Radiant iOS Sun + Cloud Vector Canvas
+                Canvas(modifier = Modifier.size(34.dp)) {
+                    val glowR = size.minDimension * 0.42f * sunGlow
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0xFFFFE042).copy(alpha = 0.55f), Color.Transparent),
+                            center = Offset(size.width * 0.62f, size.height * 0.36f),
+                            radius = glowR * 1.4f
+                        ),
+                        center = Offset(size.width * 0.62f, size.height * 0.36f),
+                        radius = glowR * 1.4f
+                    )
+                    drawCircle(
+                        brush = Brush.linearGradient(listOf(Color(0xFFFFE042), Color(0xFFFF9F0A))),
+                        radius = size.minDimension * 0.28f,
+                        center = Offset(size.width * 0.62f, size.height * 0.36f)
+                    )
+                    // Soft cloud puff overlay
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.92f),
+                        radius = size.minDimension * 0.22f,
+                        center = Offset(size.width * 0.34f, size.height * 0.66f)
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.95f),
+                        radius = size.minDimension * 0.26f,
+                        center = Offset(size.width * 0.54f, size.height * 0.64f)
+                    )
+                }
+            }
+
+            // Condition + High / Low
+            Column {
+                Text(
+                    text = weather.condition,
+                    color = Color.White.copy(alpha = 0.95f),
+                    style = textStyles.caption1.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1
+                )
+                Text(
+                    text = "H:$hi°  L:$lo°",
+                    color = Color.White.copy(alpha = 0.78f),
+                    style = textStyles.caption2
+                )
+            }
+
+            // 4-Column Apple Weather Hourly Forecast Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                hourLabels.forEachIndexed { idx, lbl ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(lbl, color = Color.White.copy(alpha = 0.75f), fontSize = 9.sp)
+                        Icon(
+                            imageVector = if (idx == 2 || isRainy) Icons.Rounded.Cloud else Icons.Rounded.WbSunny,
+                            contentDescription = null,
+                            tint = if (idx == 2 || isRainy) Color.White.copy(alpha = 0.9f) else Color(0xFFFFD60A),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text("${hourlyTemps[idx]}°", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -267,12 +529,20 @@ fun SmartStackGlassWidget(
             }
             .clickable { stackIndex = (stackIndex + 1) % widgets.size }
     ) {
-        when (widgets[stackIndex]) {
-            "clock" -> ClockGlassWidget()
-            "weather" -> WeatherGlassWidget(weatherState)
-            "battery" -> BatteryGlassWidget()
-            "calendar" -> CalendarGlassWidget()
-            else -> NotesGlassWidget(notesText, onNotesChange)
+        AnimatedContent(
+            targetState = widgets[stackIndex],
+            transitionSpec = {
+                fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+            },
+            label = "smart_stack_flip"
+        ) { activeKind ->
+            when (activeKind) {
+                "clock" -> ClockGlassWidget()
+                "weather" -> WeatherGlassWidget(weatherState)
+                "battery" -> BatteryGlassWidget()
+                "calendar" -> CalendarGlassWidget()
+                else -> NotesGlassWidget(notesText, onNotesChange)
+            }
         }
         Column(
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -320,7 +590,7 @@ fun WidgetGallerySheet(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("GlassOS Widgets", color = Color.White, style = textStyles.title2)
+            Text("Silence iOS 18 Widgets", color = Color.White, style = textStyles.title2)
             Text("Tap any widget to place it on your current home page.", color = Color.White.copy(alpha = 0.7f), style = textStyles.footnote)
             presets.forEach { (kind, title, span) ->
                 Row(

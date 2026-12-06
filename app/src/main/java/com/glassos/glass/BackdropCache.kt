@@ -3,12 +3,14 @@ package com.glassos.glass
 import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
+import com.example.R
 import com.glassos.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ data class WallpaperAnalysis(
     val secondaryAccentArgb: Long = 0xFFBF5AF2,
     val statusBarLuminance: Float = 0.25f,
     val overallLuminance: Float = 0.30f,
+    val sourceBitmap: Bitmap? = null,
     val lightBlurBitmap: Bitmap? = null,
     val mediumBlurBitmap: Bitmap? = null,
     val heavyBlurBitmap: Bitmap? = null
@@ -45,7 +48,7 @@ class BackdropCache(private val context: Context) {
         }
 
     suspend fun updateFromBitmap(bitmap: Bitmap): WallpaperAnalysis = withContext(Dispatchers.Default) {
-        val scaled = scaleDownForCache(bitmap, 480, 960)
+        val scaled = scaleDownForCache(bitmap, 1080, 2340)
         cachedSource = scaled
         val analysis = computeAnalysis(scaled)
         _analysis.value = analysis
@@ -58,18 +61,19 @@ class BackdropCache(private val context: Context) {
             val drawable = wm.peekDrawable()
             if (drawable != null) {
                 val bmp = drawable.toBitmap(
-                    width = drawable.intrinsicWidth.coerceIn(120, 480),
-                    height = drawable.intrinsicHeight.coerceIn(180, 960),
+                    width = drawable.intrinsicWidth.coerceIn(720, 1440),
+                    height = drawable.intrinsicHeight.coerceIn(1280, 2880),
                     config = Bitmap.Config.ARGB_8888
                 )
                 return bmp
             }
         } catch (t: SecurityException) {
-            Logger.w("BackdropCache", "Cannot peek system wallpaper without permission; using curated gradient", t)
+            Logger.w("BackdropCache", "Cannot peek system wallpaper without permission; using crisp bundled wallpaper", t)
         } catch (t: Throwable) {
-            Logger.w("BackdropCache", "Fallback gradient generated", t)
+            Logger.w("BackdropCache", "Using crisp bundled wallpaper", t)
         }
-        return generateDefaultMeshBitmap(360, 720)
+        return BitmapFactory.decodeResource(context.resources, R.drawable.wall_ios_blue_1796539511893)
+            ?: generateDefaultMeshBitmap(1080, 2340)
     }
 
     fun generateDefaultMeshBitmap(width: Int, height: Int): Bitmap {
@@ -79,7 +83,7 @@ class BackdropCache(private val context: Context) {
         paint.shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
             intArrayOf(
-                0xFF0A122A.toInt(),
+                0xFF060B1A.toInt(),
                 0xFF1A2A6C.toInt(),
                 0xFF5E5CE6.toInt(),
                 0xFF0A84FF.toInt(),
@@ -112,6 +116,7 @@ class BackdropCache(private val context: Context) {
             secondaryAccentArgb = (secondaryInt.toLong() and 0xFFFFFFFFL) or 0xFF000000L,
             statusBarLuminance = statusLum,
             overallLuminance = overallLum,
+            sourceBitmap = source,
             lightBlurBitmap = lightBlur,
             mediumBlurBitmap = mediumBlur,
             heavyBlurBitmap = heavyBlur

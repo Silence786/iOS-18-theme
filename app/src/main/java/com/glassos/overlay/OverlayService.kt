@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
@@ -14,24 +17,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -44,11 +31,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.R
 import com.glassos.GlassApp
-import com.glassos.glass.GlassRadii
+import com.glassos.MainActivity
 import com.glassos.glass.GlassThemeProvider
-import com.glassos.glass.GlassTintLevel
-import com.glassos.glass.LocalGlassTextStyles
-import com.glassos.glass.liquidGlass
 
 class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -62,6 +46,25 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var controlCenterView: ComposeView? = null
     private var dynamicIslandView: ComposeView? = null
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_ON) {
+                val app = applicationContext as? GlassApp ?: return
+                val snap = app.container.settingsStore.snapshot.value
+                if (snap.lockScreenOverlayEnabled) {
+                    runCatching {
+                        startActivity(
+                            Intent(this@OverlayService, LockScreenActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         savedStateRegistryController.performRestore(null)
@@ -71,6 +74,18 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
         windowManager = getSystemService(WindowManager::class.java)
         startQuietForeground()
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, filter)
+        }
+
         if (Settings.canDrawOverlays(this)) {
             attachHotZone()
             attachDynamicIslandIfEnabled()
@@ -166,20 +181,29 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             setContent {
                 val curSnap by app.container.settingsStore.snapshot.collectAsStateWithLifecycle()
                 GlassThemeProvider(snapshot = curSnap, engine = app.container.glassEngine) {
-                    val styles = LocalGlassTextStyles.current
-                    Row(
-                        modifier = Modifier
-                            .height((32f * curSnap.dynamicIslandScale).dp)
-                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK, useLiveBlur = false)
-                            .clickable { showControlCenter() }
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = curSnap.effectiveAccentColor(), modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("GlassOS", color = Color.White, style = styles.caption1)
-                    }
+                    DynamicIslandPill(
+                        isLockedMode = false,
+                        onOpenControlCenter = { showControlCenter() },
+                        onOpenLockScreen = {
+                            runCatching {
+                                startActivity(
+                                    Intent(this@OverlayService, LockScreenActivity::class.java).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    }
+                                )
+                            }
+                        },
+                        onOpenSettings = {
+                            runCatching {
+                                startActivity(
+                                    Intent(this@OverlayService, MainActivity::class.java).apply {
+                                        putExtra("route", "settings")
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -192,7 +216,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = snap.dynamicIslandOffsetX.toInt()
-            y = (12 + snap.dynamicIslandOffsetY).toInt()
+            y = (16 + snap.dynamicIslandOffsetY).toInt()
         }
         runCatching {
             windowManager?.addView(compose, params)
@@ -213,6 +237,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     ControlCenterOverlay(
                         activeTiles = tiles,
                         settingsStore = app.container.settingsStore,
+                        useInternalBlurBackdrop = true,
                         onClose = { hideControlCenter() }
                     )
                 }
@@ -222,12 +247,13 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
             PixelFormat.TRANSLUCENT
         ).apply {
+            dimAmount = 0.25f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                blurBehindRadius = 32
+                blurBehindRadius = 96
             }
         }
         runCatching {
@@ -253,6 +279,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { unregisterReceiver(screenReceiver) }
         detachAllOverlays()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }

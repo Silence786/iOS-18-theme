@@ -51,10 +51,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.glassos.MainActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import com.glassos.glass.BlurredBackdropLayer
+import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 
 @Composable
@@ -71,6 +77,19 @@ fun SearchOverlay(
     val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     var query by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
+    val animAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+        label = "search_alpha"
+    )
+    val animOffset by animateFloatAsState(
+        targetValue = if (visible) 0f else -42f,
+        animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
+        label = "search_y"
+    )
 
     val calcResult = remember(query) { evaluateQuickMathOrUnit(query) }
     val matchedApps = remember(query, installedApps) {
@@ -96,15 +115,25 @@ fun SearchOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
             .clickable(onClick = onDismiss)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
     ) {
+        BlurredBackdropLayer(
+            heavyBlur = true,
+            scrimAlpha = 0.45f,
+            extraBlurDp = 26.dp,
+            modifier = Modifier.graphicsLayer { alpha = animAlpha }
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .graphicsLayer {
+                    alpha = animAlpha
+                    translationY = animOffset
+                }
                 .clickable(enabled = false) {}
         ) {
             Row(

@@ -27,8 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +47,7 @@ import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 
 @Composable
@@ -68,41 +71,80 @@ fun rememberJiggleAngle(enabled: Boolean, phaseSeed: Int): Float {
 @Composable
 fun EditModeTopBar(
     onAddWidget: () -> Unit,
+    onOpenWalls: () -> Unit,
+    onOpenStudio: () -> Unit,
     onDone: () -> Unit
 ) {
+    val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
-                .clickable(onClick = onAddWidget)
-                .testTag("add_widget_button")
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Add Widget", tint = Color.White, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Edit", color = Color.White, style = textStyles.subhead)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .glassPressScale()
+                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                    .clickable(onClick = onAddWidget)
+                    .testTag("add_widget_button")
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Add Widget", tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("Widget", color = Color.White, style = textStyles.caption1)
+            }
+
+            Row(
+                modifier = Modifier
+                    .glassPressScale()
+                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                    .clickable(onClick = onOpenWalls)
+                    .testTag("edit_walls_button")
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Wallpaper, contentDescription = "Wallpapers", tint = Color.White, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Walls", color = Color.White, style = textStyles.caption1)
+            }
+
+            Row(
+                modifier = Modifier
+                    .glassPressScale()
+                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                    .clickable(onClick = onOpenStudio)
+                    .testTag("edit_studio_button")
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Customize Studio", tint = Color.White, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Studio", color = Color.White, style = textStyles.caption1)
+            }
         }
 
         Row(
             modifier = Modifier
-                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                .glassPressScale()
+                .liquidGlass(
+                    cornerRadius = GlassRadii.xlarge,
+                    tintLevel = GlassTintLevel.THICK,
+                    accentTint = snapshot.effectiveAccentColor()
+                )
                 .clickable(onClick = onDone)
                 .testTag("done_edit_button")
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Check, contentDescription = "Done editing", tint = Color.White, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Done", color = Color.White, style = textStyles.subhead)
+            Icon(Icons.Rounded.Check, contentDescription = "Done editing", tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(3.dp))
+            Text("Done", color = Color.White, style = textStyles.caption1)
         }
     }
 }

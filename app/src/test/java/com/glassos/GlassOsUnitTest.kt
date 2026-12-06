@@ -33,11 +33,13 @@ class GlassOsUnitTest {
             tintOpacity = 0.41f,
             gridColumns = 5,
             gridRows = 7,
-            iconStyle = IconStyle.FROSTED_TILE,
+            iconStyle = IconStyle.IOS_DARK,
             iconShape = IconShape.CUSTOM_SUPERELLIPSE,
             squircleExponent = 4.6f,
             dynamicIslandEnabled = true,
-            reduceTransparency = true
+            reduceTransparency = true,
+            lockClockColorHex = 0xFF64D2FF,
+            lockClockBold = false
         )
         val pkg = ThemePackage(
             id = "test-id-1",
@@ -58,6 +60,8 @@ class GlassOsUnitTest {
         assertEquals(original.iconStyle, decoded.snapshot.iconStyle)
         assertEquals(original.squircleExponent, decoded.snapshot.squircleExponent, 0.001f)
         assertEquals(original.reduceTransparency, decoded.snapshot.reduceTransparency)
+        assertEquals(original.lockClockColorHex, decoded.snapshot.lockClockColorHex)
+        assertEquals(original.lockClockBold, decoded.snapshot.lockClockBold)
     }
 
     @Test

@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">GlassOS 18</string>
-    <string name="live_wallpaper_name">GlassOS Liquid Live</string>
+    <string name="app_name">Silence iOS 18</string>
+    <string name="live_wallpaper_name">Silence iOS 18 Live</string>
     <string name="live_wallpaper_description">Real-time iOS 18 liquid glass mesh gradients, aurora, and gyroscope parallax wallpaper.</string>
-    <string name="accessibility_service_label">GlassOS 18 Gestures</string>
+    <string name="accessibility_service_label">Silence iOS 18 Gestures</string>
     <string name="accessibility_service_description">Enables global gestures (Control Center, Lock Screen, Recents, Screenshot) and per-app adaptive glass themes. Never reads passwords, text, or window contents.</string>
-    <string name="notification_listener_label">GlassOS Notification Mirror</string>
+    <string name="notification_listener_label">Silence iOS Notification Mirror</string>
     <string name="shortcut_wallpaper_hub">Wallpaper Hub</string>
-    <string name="shortcut_settings">GlassOS Settings</string>
-    <string name="overlay_channel_name">GlassOS Overlay Service</string>
-    <string name="overlay_notification_title">GlassOS Control Center Active</string>
+    <string name="shortcut_settings">Silence iOS Settings</string>
+    <string name="overlay_channel_name">Silence iOS Overlay Service</string>
+    <string name="overlay_notification_title">Silence iOS 18 Control Center</string>
     <string name="overlay_notification_text">Swipe from top-right for Control Center</string>
     <string name="nav_home">Launcher</string>
     <string name="nav_wallpapers">Wallpapers</string>
@@ -19,7 +19,8 @@
     <string name="app_library_title">App Library</string>
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_next">Continue</string>
-    <string name="onboarding_finish">Launch GlassOS 18</string>
+    <string name="onboarding_finish">Launch Silence iOS 18</string>
     <string name="permission_grant">Grant</string>
     <string name="permission_granted">Granted</string>
+    <string name="developed_by_silence">Developed by Silence</string>
 </resources>

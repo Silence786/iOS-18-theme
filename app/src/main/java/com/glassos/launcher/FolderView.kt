@@ -41,6 +41,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.glassos.data.FolderEntity
 import com.glassos.data.HomeItemEntity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import com.glassos.glass.BlurredBackdropLayer
+import com.glassos.glass.GlassMotion
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.GlassPreset
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
@@ -65,7 +70,9 @@ fun FolderMiniIcon(
     }
 
     Column(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier
+            .glassPressScale()
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -138,20 +145,45 @@ fun FolderOverlayModal(
     onMoveOutToHome: (HomeItemEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val snapshot = LocalThemeSnapshot.current
     val textStyles = LocalGlassTextStyles.current
     var titleText by remember(folder.id, folder.title) { mutableStateOf(folder.title) }
+    var entered by remember(folder.id) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(folder.id) { entered = true }
+
+    val modalScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.72f,
+        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
+        label = "folder_scale"
+    )
+    val modalAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+        label = "folder_alpha"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.52f))
-            .clickable(onClick = onDismiss)
-            .padding(24.dp),
+            .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center
     ) {
+        BlurredBackdropLayer(
+            heavyBlur = true,
+            scrimAlpha = 0.44f,
+            extraBlurDp = 24.dp,
+            modifier = Modifier.graphicsLayer { alpha = modalAlpha }
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(24.dp)
+                .graphicsLayer {
+                    scaleX = modalScale
+                    scaleY = modalScale
+                    alpha = modalAlpha
+                }
                 .clickable(enabled = false) {}
                 .padding(horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -198,10 +230,12 @@ fun FolderOverlayModal(
                             val app = installedApps.find { it.packageName == item.packageName }
                             val bmp = iconBitmaps["${item.packageName}/${item.className}"]
                             Box(
-                                modifier = Modifier.clickable {
-                                    onLaunchItem(item)
-                                    onDismiss()
-                                }
+                                modifier = Modifier
+                                    .glassPressScale()
+                                    .clickable {
+                                        onLaunchItem(item)
+                                        onDismiss()
+                                    }
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),

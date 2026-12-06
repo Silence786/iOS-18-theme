@@ -176,6 +176,16 @@
             </intent-filter>
         </activity>
 
+        <!-- iOS 18 Liquid Glass Lock Screen Companion Activity -->
+        <activity
+            android:name="com.glassos.overlay.LockScreenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.GlassOS" />
+
         <!-- Live Wallpaper Service -->
         <service
             android:name="com.glassos.wallpaper.GlassLiveWallpaperService"

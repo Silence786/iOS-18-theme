@@ -49,6 +49,7 @@ class IconEngine(
         val styleHash = listOf(
             snapshot.iconStyle.name,
             snapshot.iconShape.name,
+            snapshot.themeMode.name,
             snapshot.squircleExponent,
             snapshot.iconGloss,
             snapshot.iconRimLight,
@@ -59,6 +60,7 @@ class IconEngine(
             snapshot.effectiveAccentColor().value.toString(),
             snapshot.selectedIconPack,
             snapshot.legacyBgHandling,
+            "hd288",
             overrideHash
         ).joinToString("_").hashCode()
         return "${packageName}_$styleHash"
@@ -88,7 +90,7 @@ class IconEngine(
         memoryCache.put(key, rendered)
         try {
             FileOutputStream(diskFile).use { out ->
-                rendered.compress(Bitmap.CompressFormat.WEBP_LOSSY, 90, out)
+                rendered.compress(Bitmap.CompressFormat.WEBP_LOSSY, 96, out)
             }
         } catch (t: Throwable) {
             Logger.w("IconEngine", "Failed writing icon disk cache", t)
@@ -181,9 +183,9 @@ class IconEngine(
             val resId = matchedDrawable?.let { packRes.getIdentifier(it, "drawable", packPackage) } ?: 0
             if (resId != 0) {
                 val d = packRes.getDrawable(resId, null)
-                Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888).also { bmp ->
+                Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888).also { bmp ->
                     val c = android.graphics.Canvas(bmp)
-                    d.setBounds(0, 0, 192, 192)
+                    d.setBounds(0, 0, 288, 288)
                     d.draw(c)
                 }
             } else null

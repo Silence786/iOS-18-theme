@@ -351,15 +351,50 @@ class LauncherViewModel(
         }
     }
 
-    fun launchApp(packageName: String, className: String, userHandle: UserHandle = Process.myUserHandle()) {
+    fun launchApp(
+        packageName: String,
+        className: String,
+        userHandle: UserHandle = Process.myUserHandle(),
+        sourceBounds: android.graphics.Rect? = null
+    ) {
+        val optsBundle = runCatching {
+            val animStyle = snapshot.value.appAnimStyle
+            val viewForAnim = android.view.View(context)
+            val opts = when {
+                animStyle == com.glassos.glass.AppAnimStyle.FADE ->
+                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
+                animStyle == com.glassos.glass.AppAnimStyle.SLIDE ->
+                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.slide_in_left, android.R.anim.slide_out_right)
+                sourceBounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
+                    android.app.ActivityOptions.makeClipRevealAnimation(
+                        viewForAnim,
+                        sourceBounds.left,
+                        sourceBounds.top,
+                        sourceBounds.width().coerceAtLeast(48),
+                        sourceBounds.height().coerceAtLeast(48)
+                    )
+                sourceBounds != null ->
+                    android.app.ActivityOptions.makeScaleUpAnimation(
+                        viewForAnim,
+                        sourceBounds.left,
+                        sourceBounds.top,
+                        sourceBounds.width().coerceAtLeast(48),
+                        sourceBounds.height().coerceAtLeast(48)
+                    )
+                else ->
+                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
+            }
+            opts.toBundle()
+        }.getOrNull()
+
         try {
             val comp = android.content.ComponentName(packageName, className)
-            launcherApps?.startMainActivity(comp, userHandle, null, null)
+            launcherApps?.startMainActivity(comp, userHandle, sourceBounds, optsBundle)
         } catch (_: Throwable) {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             if (intent != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                context.startActivity(intent, optsBundle)
             }
         }
     }

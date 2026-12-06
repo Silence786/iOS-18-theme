@@ -4,9 +4,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
@@ -43,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.glassos.access.OnboardingScreen
@@ -50,6 +56,9 @@ import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassThemeProvider
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
+import com.glassos.glass.LocalIsDarkTheme
+import com.glassos.glass.ThemeMode
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.launcher.LauncherActivity
 import com.glassos.overlay.LockScreenStudioScreen
@@ -68,6 +77,20 @@ class MainActivity : AppCompatActivity() {
         val app = application as GlassApp
         val c = app.container
 
+        val explicitRoute = intent?.getStringExtra("route")
+        val explicitAction = intent?.action
+        val hasExplicitSection = explicitRoute != null ||
+            explicitAction == "com.glassos.action.OPEN_WALLPAPERS" ||
+            explicitAction == "com.glassos.action.OPEN_SETTINGS"
+
+        // If GlassOS 18 is already onboarded and opened cleanly from app drawer, go straight to the iOS 18 Home Launcher!
+        if (c.settingsStore.snapshot.value.onboardingCompleted && !hasExplicitSection) {
+            c.permissionManager.refresh()
+            startActivity(Intent(this, LauncherActivity::class.java))
+            finish()
+            return
+        }
+
         val settingsViewModel = SettingsViewModel(
             context = applicationContext,
             settingsStore = c.settingsStore,
@@ -81,15 +104,15 @@ class MainActivity : AppCompatActivity() {
         )
 
         val initialTab = when {
-            intent?.action == "com.glassos.action.OPEN_WALLPAPERS" ||
-                intent?.getStringExtra("route") == "wallpapers" -> 0
-            intent?.getStringExtra("route") == "themes" -> 2
-            intent?.action == "com.glassos.action.OPEN_SETTINGS" ||
-                intent?.getStringExtra("route") != null -> 3
+            explicitAction == "com.glassos.action.OPEN_WALLPAPERS" ||
+                explicitRoute == "wallpapers" -> 0
+            explicitRoute == "themes" -> 2
+            explicitAction == "com.glassos.action.OPEN_SETTINGS" ||
+                explicitRoute != null -> 3
             else -> 0
         }
 
-        val initialCategory = when (intent?.getStringExtra("route")) {
+        val initialCategory = when (explicitRoute) {
             "appearance" -> SettingsCategory.APPEARANCE
             "home" -> SettingsCategory.HOME
             "icons" -> SettingsCategory.ICONS
@@ -102,10 +125,23 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val snapshot by c.settingsStore.snapshot.collectAsStateWithLifecycle()
-            var activeTab by remember { mutableIntStateOf(initialTab) } // 0 Wallpapers, 1 Lock Studio, 2 Themes, 3 Settings
+            val permState by c.permissionManager.state.collectAsStateWithLifecycle()
+            var activeTab by remember { mutableIntStateOf(initialTab) }
+
+            val roleLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                c.permissionManager.refresh()
+            }
+
+            LifecycleResumeEffect(Unit) {
+                c.permissionManager.refresh()
+                onPauseOrDispose { }
+            }
 
             LaunchedEffect(Unit) {
                 c.glassEngine.backdropCache.refreshFromSystemOrFallback()
+                c.permissionManager.refresh()
                 if (Settings.canDrawOverlays(this@MainActivity)) {
                     val svc = Intent(this@MainActivity, OverlayService::class.java)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -123,45 +159,100 @@ class MainActivity : AppCompatActivity() {
                         settingsStore = c.settingsStore,
                         onCompleted = {
                             startActivity(Intent(this@MainActivity, LauncherActivity::class.java))
+                            finish()
                         }
                     )
                 } else {
                     val textStyles = LocalGlassTextStyles.current
+                    val isDark = LocalIsDarkTheme.current
+                    val bgGradient = if (isDark) {
+                        listOf(Color(0xFF02040A), Color(0xFF070C18), Color(0xFF100A1C))
+                    } else {
+                        listOf(Color(0xFF10224A), Color(0xFF1A3A76), Color(0xFF2B225E))
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color(0xFF060A18),
-                                        Color(0xFF0F1F44),
-                                        Color(0xFF1F1238)
-                                    )
-                                )
-                            )
+                            .background(Brush.linearGradient(bgGradient))
                             .statusBarsPadding()
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Top Launch Home Pill
+                            // Top Bar: Silence branding + Dark Mode Toggle + Apply Default Launcher + Launch Home Pill
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.End
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Text(
+                                    text = stringResource(R.string.developed_by_silence),
+                                    color = Color.White.copy(alpha = 0.70f),
+                                    style = textStyles.caption2
+                                )
+
                                 Row(
-                                    modifier = Modifier
-                                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
-                                        .clickable {
-                                            startActivity(Intent(this@MainActivity, LauncherActivity::class.java))
-                                        }
-                                        .testTag("launch_glass_home_button")
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.Home, contentDescription = null, tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Open Launcher", color = Color.White, style = textStyles.caption1)
+                                    Box(
+                                        modifier = Modifier
+                                            .glassPressScale()
+                                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                                            .clickable {
+                                                val next = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                                c.settingsStore.update { it.copy(themeMode = next) }
+                                            }
+                                            .testTag("hub_dark_mode_toggle")
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                            contentDescription = "Toggle Dark Mode",
+                                            tint = if (isDark) snapshot.effectiveAccentColor() else Color(0xFFFFD60A),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = !permState.isDefaultLauncher) {
+                                        Row(
+                                            modifier = Modifier
+                                                .glassPressScale()
+                                                .liquidGlass(
+                                                    cornerRadius = GlassRadii.xlarge,
+                                                    tintLevel = GlassTintLevel.THICK,
+                                                    accentTint = snapshot.effectiveAccentColor()
+                                                )
+                                                .clickable {
+                                                    runCatching {
+                                                        roleLauncher.launch(c.permissionManager.buildDefaultLauncherIntent())
+                                                    }.onFailure {
+                                                        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Set Default Home", color = Color.White, style = textStyles.caption1)
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .glassPressScale()
+                                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                                            .clickable {
+                                                startActivity(Intent(this@MainActivity, LauncherActivity::class.java))
+                                            }
+                                            .testTag("launch_glass_home_button")
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Home, contentDescription = null, tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Home", color = Color.White, style = textStyles.caption1)
+                                    }
                                 }
                             }
 
@@ -174,7 +265,8 @@ class MainActivity : AppCompatActivity() {
                                     )
                                     1 -> LockScreenStudioScreen(
                                         wallpaperRepository = c.wallpaperRepository,
-                                        wallpaperApplier = c.wallpaperApplier
+                                        wallpaperApplier = c.wallpaperApplier,
+                                        settingsStore = c.settingsStore
                                     )
                                     2 -> SettingsScreen(
                                         viewModel = settingsViewModel,
@@ -247,6 +339,7 @@ private fun HubNavItem(
     val textStyles = LocalGlassTextStyles.current
     Column(
         modifier = Modifier
+            .glassPressScale()
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally

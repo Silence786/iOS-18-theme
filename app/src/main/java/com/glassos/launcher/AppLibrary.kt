@@ -58,6 +58,7 @@ import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
 import kotlinx.coroutines.launch
@@ -187,6 +188,7 @@ fun AppLibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(164.dp)
+                                .glassPressScale(0.95f)
                                 .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
                                 .clickable { selectedCategory = cat }
                                 .padding(12.dp)
@@ -208,6 +210,7 @@ fun AppLibraryScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(58.dp)
+                                                        .glassPressScale()
                                                         .clickable {
                                                             Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
                                                             onLaunchApp(app)
@@ -258,6 +261,7 @@ fun AppLibraryScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .glassPressScale(0.96f)
                                 .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
                                 .clickable {
                                     Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)

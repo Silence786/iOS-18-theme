@@ -29,16 +29,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.glassos.data.HomeItemEntity
+import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -48,7 +53,7 @@ fun Dock(
     iconBitmaps: Map<String, Bitmap>,
     isEditMode: Boolean,
     notificationCounts: Map<String, Int>,
-    onAppClick: (HomeItemEntity) -> Unit,
+    onAppClick: (HomeItemEntity, android.graphics.Rect?) -> Unit,
     onAppLongClick: (HomeItemEntity) -> Unit,
     onRemoveClick: (HomeItemEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -86,20 +91,32 @@ fun Dock(
                     val badgeCount = notificationCounts[item.packageName] ?: 0
                     val scale by animateFloatAsState(
                         targetValue = if (isEditMode) 0.94f else 1f,
+                        animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
                         label = "dock_scale"
                     )
+                    var iconRect = androidx.compose.runtime.remember(item.id) { android.graphics.Rect() }
 
                     Box(
                         modifier = Modifier
                             .size(58.dp)
                             .scale(scale)
+                            .glassPressScale()
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInWindow()
+                                iconRect = android.graphics.Rect(
+                                    b.left.roundToInt(),
+                                    b.top.roundToInt(),
+                                    b.right.roundToInt(),
+                                    b.bottom.roundToInt()
+                                )
+                            }
                             .semantics {
                                 contentDescription = app?.label ?: item.packageName
                             }
                             .combinedClickable(
                                 onClick = {
                                     Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
-                                    onAppClick(item)
+                                    onAppClick(item, iconRect)
                                 },
                                 onLongClick = {
                                     Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
