@@ -600,6 +600,24 @@ object SettingsSchema {
             getter = { it.swipeDownNotificationShade },
             setter = { s, v -> s.copy(swipeDownNotificationShade = v) }
         ),
+        SettingItem.Toggle(
+            key = "hide_status_bar",
+            category = SettingsCategory.CONTROL_CENTER,
+            title = "Use iOS Top Bar & Block System Shade",
+            subtitle = "Hides Android status bar inside Launcher so top swipe opens Silence Control Center",
+            keywords = "status bar hide system control center top bar",
+            getter = { it.hideStatusBar },
+            setter = { s, v -> s.copy(hideStatusBar = v) }
+        ),
+        SettingItem.Toggle(
+            key = "liquid_volume_hud",
+            category = SettingsCategory.CONTROL_CENTER,
+            title = "iPhone Liquid Glass Side Volume Bar",
+            subtitle = "Show iOS Liquid Glass volume capsule on side hardware volume buttons",
+            keywords = "volume bar side buttons liquid glass iphone hud",
+            getter = { it.liquidVolumeHudEnabled },
+            setter = { s, v -> s.copy(liquidVolumeHudEnabled = v) }
+        ),
 
         // F. WIDGETS
         SettingItem.Slider(

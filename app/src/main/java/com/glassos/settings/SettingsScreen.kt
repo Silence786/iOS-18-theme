@@ -1,9 +1,12 @@
 package com.glassos.settings
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -13,6 +16,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,19 +42,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import com.glassos.launcher.GridLayoutEngine
+import com.glassos.launcher.InstalledApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -72,16 +81,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.glassos.access.GlassAccessibilityService
+import com.glassos.data.IconOverrideEntity
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassSystemColors
 import com.glassos.glass.GlassTintLevel
+import com.glassos.glass.IconStyle
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
@@ -106,12 +122,18 @@ fun SettingsScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
+    val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
+    val iconOverrides by viewModel.iconOverrides.collectAsStateWithLifecycle()
+    val appIconPreviews by viewModel.appIconPreviews.collectAsStateWithLifecycle()
+
     var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
     var searchQuery by remember { mutableStateOf("") }
     var showAltIconDialog by remember { mutableStateOf(false) }
     var showApiKeysDialog by remember { mutableStateOf(false) }
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showPasteJsonDialog by remember { mutableStateOf(false) }
+    var editingAppForIcon by remember { mutableStateOf<InstalledApp?>(null) }
     var showOemGuide by remember { mutableStateOf(false) }
     var showDevMenu by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
@@ -128,11 +150,30 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 val res = viewModel.importThemeUri(uri)
-                Toast.makeText(
-                    context,
-                    if (res.isSuccess) "Imported theme: ${res.getOrNull()?.name}" else "Import failed",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = if (res.isSuccess) {
+                    "Imported & applied: ${res.getOrNull()?.name}"
+                } else {
+                    "Import failed: ${res.exceptionOrNull()?.message ?: "Invalid file"}"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val iconPackZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = viewModel.importIconPackZip(uri)
+                val msg = if (res.isSuccess) {
+                    val cnt = res.getOrDefault(0)
+                    if (cnt > 0) "Applied $cnt custom app icons from pack"
+                    else "No matching app names/packages found in ZIP"
+                } else {
+                    "Icon pack import failed: ${res.exceptionOrNull()?.message ?: "Error"}"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -360,6 +401,21 @@ fun SettingsScreen(
                     }
                 }
 
+                if (selectedCategory == SettingsCategory.ICONS) {
+                    item {
+                        CustomizeAppIconsPanel(
+                            apps = installedApps,
+                            iconPreviews = appIconPreviews,
+                            overrides = iconOverrides,
+                            accent = snapshot.effectiveAccentColor(),
+                            onSelectApp = { app -> editingAppForIcon = app },
+                            onImportIconPackZip = {
+                                iconPackZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            }
+                        )
+                    }
+                }
+
                 if (selectedCategory == SettingsCategory.THEMES) {
                     item {
                         ThemesManagementPanel(
@@ -378,7 +434,24 @@ fun SettingsScreen(
                                     context.startActivity(Intent.createChooser(shareIntent, "Export .glasstheme"))
                                 }
                             },
-                            onImportTheme = { importLauncher.launch(arrayOf("*/*")) },
+                            onExportJsonTheme = {
+                                scope.launch {
+                                    val shareIntent = viewModel.exportThemeJsonFile(newThemeName.ifBlank { "glassos_theme" })
+                                    context.startActivity(Intent.createChooser(shareIntent, "Export .json theme"))
+                                }
+                            },
+                            onImportTheme = {
+                                importLauncher.launch(
+                                    arrayOf(
+                                        "application/json",
+                                        "text/plain",
+                                        "application/zip",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            onPasteJsonTheme = { showPasteJsonDialog = true },
                             onShowQr = { showQrDialog = true }
                         )
                     }
@@ -425,7 +498,15 @@ fun SettingsScreen(
                                         context.startActivity(Intent.createChooser(intent, "Export .glasstheme"))
                                     }
                                 }
-                                "import_theme" -> importLauncher.launch(arrayOf("*/*"))
+                                "import_theme" -> importLauncher.launch(
+                                    arrayOf(
+                                        "application/json",
+                                        "text/plain",
+                                        "application/zip",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
                                 "reset_theme" -> {
                                     viewModel.resetTheme()
                                     Toast.makeText(context, "Appearance reset", Toast.LENGTH_SHORT).show()
@@ -563,6 +644,78 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showDevMenu = false }) { Text("Close") }
             }
+        )
+    }
+
+    if (showPasteJsonDialog) {
+        var jsonInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPasteJsonDialog = false },
+            title = { Text("Paste Theme JSON") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste any .json theme file contents (ThemePackage, ThemeSnapshot, or partial settings with hex colors).",
+                        style = textStyles.caption1
+                    )
+                    OutlinedTextField(
+                        value = jsonInput,
+                        onValueChange = { jsonInput = it },
+                        placeholder = { Text("{\"name\": \"My Theme\", \"snapshot\": { ... }}") },
+                        minLines = 5,
+                        maxLines = 9,
+                        modifier = Modifier.fillMaxWidth().testTag("paste_theme_json_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val res = viewModel.importThemeJsonText(jsonInput)
+                            if (res.isSuccess) {
+                                Toast.makeText(
+                                    context,
+                                    "Applied JSON theme: ${res.getOrNull()?.name}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                showPasteJsonDialog = false
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Invalid JSON: ${res.exceptionOrNull()?.message ?: "Check format"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                ) { Text("Import & Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasteJsonDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val activeAppForIcon = editingAppForIcon
+    if (activeAppForIcon != null) {
+        CustomizeAppIconDialog(
+            app = activeAppForIcon,
+            currentBitmap = appIconPreviews["${activeAppForIcon.packageName}/${activeAppForIcon.className}"],
+            existingOverride = iconOverrides[activeAppForIcon.packageName],
+            onSave = { styleOverride, uri, reset ->
+                scope.launch {
+                    val res = viewModel.saveCustomAppIcon(activeAppForIcon, styleOverride, uri, reset)
+                    val msg = when {
+                        res.isFailure -> "Failed: ${res.exceptionOrNull()?.message ?: "Invalid image"}"
+                        reset -> "Reset ${activeAppForIcon.label} icon"
+                        else -> "Updated icon for ${activeAppForIcon.label}"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    if (res.isSuccess) editingAppForIcon = null
+                }
+            },
+            onDismiss = { editingAppForIcon = null }
         )
     }
 }
@@ -841,7 +994,9 @@ private fun ThemesManagementPanel(
     onApplyTheme: (com.glassos.theme.GlassThemeItem) -> Unit,
     onDeleteTheme: (String) -> Unit,
     onExportTheme: () -> Unit,
+    onExportJsonTheme: () -> Unit,
     onImportTheme: () -> Unit,
+    onPasteJsonTheme: () -> Unit,
     onShowQr: () -> Unit
 ) {
     val textStyles = LocalGlassTextStyles.current
@@ -850,12 +1005,12 @@ private fun ThemesManagementPanel(
     var guideStep by remember { mutableIntStateOf(0) }
     val guideSteps = remember {
         listOf(
-            "Step 1 · Required File Format (.glasstheme or .json)" to
-                "Custom themes use a .glasstheme ZIP archive containing 'theme.json' inside (or a standalone .json ThemePackage file).\n\nInside theme.json:\n• snapshot: glass blur, tint, fonts, dock & grid settings\n• iconOverridesJson: custom icon styles per package\n• wallpaperDataBase64: optional embedded wallpaper",
-            "Step 2 · Creating or Preparing Your File" to
-                "Tap 'Export' above to create a working MyTheme.glasstheme template file with theme.json already packaged inside.\n\nIf importing a theme downloaded from a friend or website, keep it as .glasstheme (ZIP with theme.json inside) or .json in your Downloads folder.",
+            "Step 1 · Required File Format (.json or .glasstheme)" to
+                "Custom themes support standalone .json files OR .glasstheme ZIP archives (containing theme.json + optional wallpaper/icons).\n\nBoth full ThemePackage JSON and simplified JSON with accentColor, blurRadiusDp, glassPreset, iconStyle, gridColumns, gridRows apply immediately.",
+            "Step 2 · Creating, Exporting, or Pasting JSON" to
+                "Tap 'Export .json' or 'Export .glasstheme' above to generate a working template file.\n\nIf your file manager restricts .json selection, tap 'Paste JSON' to paste any theme JSON directly!",
             "Step 3 · Import & Apply Live" to
-                "Tap 'Import Now' below to open the file picker, select your .glasstheme or .json file, and Silence iOS 18 will apply colors, blur, glass material, and icon overrides immediately with zero restart."
+                "Tap 'Import File' (or 'Import Now' below), pick your .json or .glasstheme file, and Silence iOS 18 applies colors, blur, icons, wallpaper, and adds it to your Saved Themes immediately."
         )
     }
 
@@ -878,16 +1033,30 @@ private fun ThemesManagementPanel(
             Button(onClick = onSaveTheme) { Text("Save") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = onExportTheme, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Export")
-            }
             Button(onClick = onImportTheme, modifier = Modifier.weight(1f).testTag("import_theme_button")) {
-                Text("Import")
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Import File")
+            }
+            OutlinedButton(onClick = onPasteJsonTheme, modifier = Modifier.weight(1f).testTag("paste_json_theme_button")) {
+                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Paste JSON")
             }
             IconButton(onClick = onShowQr) {
                 Icon(Icons.Rounded.QrCode2, contentDescription = "QR Share", tint = Color.White)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onExportTheme, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Export .glasstheme")
+            }
+            OutlinedButton(onClick = onExportJsonTheme, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Export .json")
             }
         }
 
@@ -964,7 +1133,7 @@ private fun ThemesManagementPanel(
             }
         }
 
-        Text("12 Built-In & Custom Presets", color = Color.White, style = textStyles.headline)
+        Text("Built-In & Imported Themes", color = Color.White, style = textStyles.headline)
         themes.forEach { t ->
             Row(
                 modifier = Modifier
@@ -989,6 +1158,309 @@ private fun ThemesManagementPanel(
             }
         }
     }
+}
+
+@Composable
+private fun CustomizeAppIconsPanel(
+    apps: List<InstalledApp>,
+    iconPreviews: Map<String, Bitmap>,
+    overrides: Map<String, IconOverrideEntity>,
+    accent: Color,
+    onSelectApp: (InstalledApp) -> Unit,
+    onImportIconPackZip: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    var appFilter by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    val filtered = remember(apps, appFilter) {
+        if (appFilter.isBlank()) apps
+        else apps.filter {
+            it.label.contains(appFilter, ignoreCase = true) ||
+                it.packageName.contains(appFilter, ignoreCase = true)
+        }
+    }
+    val visibleApps = remember(filtered, showAll) {
+        if (showAll || appFilter.isNotBlank()) filtered else filtered.take(16)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+            .padding(16.dp)
+            .testTag("customize_app_icons_panel"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Customize App Icons", color = Color.White, style = textStyles.title3)
+                Text(
+                    "Tap any app to import an icon file (PNG/JPG/WebP) or change style",
+                    color = Color.White.copy(alpha = 0.72f),
+                    style = textStyles.caption1
+                )
+            }
+            OutlinedButton(onClick = onImportIconPackZip) {
+                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("ZIP Pack")
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.10f))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (appFilter.isEmpty()) {
+                    Text("Search installed apps…", color = Color.White.copy(alpha = 0.55f), style = textStyles.caption1)
+                }
+                BasicTextField(
+                    value = appFilter,
+                    onValueChange = { appFilter = it },
+                    singleLine = true,
+                    textStyle = textStyles.caption1.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (visibleApps.isEmpty()) {
+            Text("No apps found", color = Color.White.copy(alpha = 0.7f), style = textStyles.caption1)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                visibleApps.chunked(4).forEach { rowApps ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (i in 0 until 4) {
+                            val app = rowApps.getOrNull(i)
+                            if (app == null) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                val bmp = iconPreviews["${app.packageName}/${app.className}"]
+                                val imgBmp = remember(bmp) { bmp?.asImageBitmap() }
+                                val hasOverride = overrides.containsKey(app.packageName)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .glassPressScale(0.95f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (hasOverride) accent.copy(alpha = 0.18f)
+                                            else Color.White.copy(alpha = 0.06f)
+                                        )
+                                        .border(
+                                            width = if (hasOverride) 1.dp else 0.5.dp,
+                                            color = if (hasOverride) accent else Color.White.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { onSelectApp(app) }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (imgBmp != null) {
+                                        Image(
+                                            bitmap = imgBmp,
+                                            contentDescription = app.label,
+                                            modifier = Modifier.size(46.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF1A1B22)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(app.label.take(1).uppercase(), color = Color.White, style = textStyles.headline)
+                                        }
+                                    }
+                                    Text(
+                                        text = app.label,
+                                        color = Color.White,
+                                        style = textStyles.caption2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (hasOverride) {
+                                        Text(
+                                            text = "Custom",
+                                            color = accent,
+                                            style = textStyles.caption2,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filtered.size > 16 && appFilter.isBlank()) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        if (showAll) "Show Fewer Apps" else "Show All ${filtered.size} Apps",
+                        color = accent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomizeAppIconDialog(
+    app: InstalledApp,
+    currentBitmap: Bitmap?,
+    existingOverride: IconOverrideEntity?,
+    onSave: (styleOverride: IconStyle?, customUri: Uri?, reset: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val textStyles = LocalGlassTextStyles.current
+    val initialStyle = remember(app.packageName, existingOverride) {
+        existingOverride?.style?.takeIf { it.isNotBlank() }?.let { s ->
+            runCatching { IconStyle.valueOf(s) }.getOrNull()
+        }
+    }
+    var selectedStyle by remember(app.packageName) { mutableStateOf(initialStyle) }
+    var pickedUri by remember(app.packageName) { mutableStateOf<Uri?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) pickedUri = uri
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) pickedUri = uri
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Icon · ${app.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val curImg = remember(currentBitmap) { currentBitmap?.asImageBitmap() }
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF1A1B22)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (pickedUri != null) {
+                            AsyncImage(
+                                model = pickedUri,
+                                contentDescription = "Selected icon",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (curImg != null) {
+                            Image(
+                                bitmap = curImg,
+                                contentDescription = app.label,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(app.label.take(1).uppercase(), color = Color.White, style = textStyles.title2)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { filePicker.launch(arrayOf("image/*", "*/*")) },
+                            modifier = Modifier.fillMaxWidth().testTag("settings_import_icon_file_button")
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (pickedUri != null) "File Selected" else "Import Icon File")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Choose Photo")
+                        }
+                    }
+                }
+
+                Text("Icon Style Override", style = textStyles.caption1)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val choices: List<Pair<IconStyle?, String>> = listOf(
+                        null to "Theme Default",
+                        IconStyle.ORIGINAL to "Original",
+                        IconStyle.IOS_DARK to "iOS Dark",
+                        IconStyle.LIQUID_GLASS to "Liquid Glass",
+                        IconStyle.FROSTED_TILE to "Frosted",
+                        IconStyle.TINTED_MONO to "Mono"
+                    )
+                    choices.forEach { (st, title) ->
+                        val active = selectedStyle == st
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Color(0xFF0A84FF) else Color.Black.copy(alpha = 0.14f))
+                                .clickable { selectedStyle = st }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(title, color = if (active) Color.White else Color.Unspecified, style = textStyles.caption2)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selectedStyle, pickedUri, false) }) {
+                Text("Save & Apply")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onSave(null, null, true) }) {
+                    Text("Reset", color = Color(0xFFFF453A))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable

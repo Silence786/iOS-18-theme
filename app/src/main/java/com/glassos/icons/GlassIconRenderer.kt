@@ -318,6 +318,23 @@ object GlassIconRenderer {
         canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, size, size), paint)
     }
 
+    private fun drawBitmapCenterCrop(canvas: Canvas, bmp: Bitmap, size: Int, saturation: Float) {
+        val w = bmp.width.coerceAtLeast(1)
+        val h = bmp.height.coerceAtLeast(1)
+        val src = if (w == h) {
+            android.graphics.Rect(0, 0, w, h)
+        } else {
+            val side = minOf(w, h)
+            val left = (w - side) / 2
+            val top = (h - side) / 2
+            android.graphics.Rect(left, top, left + side, top + side)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(saturation) })
+        }
+        canvas.drawBitmap(bmp, src, android.graphics.Rect(0, 0, size, size), paint)
+    }
+
     private fun drawGlyphWithPadding(
         canvas: Canvas,
         fg: Bitmap,

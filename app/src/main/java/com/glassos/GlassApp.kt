@@ -36,7 +36,6 @@ class GlassContainer(context: Context) {
     val shortcutPinner = ShortcutPinner(context, iconEngine)
     val permissionManager = PermissionManager(context)
     val themeRepository = ThemeRepository(database.themeDao(), settingsStore)
-    val themeExporter = ThemeExporter(context, settingsStore, database.iconOverrideDao())
 
     private val okHttpClient = WallpaperNetwork.createOkHttpClient(context)
     val wallpaperRepository = WallpaperRepository(
@@ -49,6 +48,14 @@ class GlassContainer(context: Context) {
         context = context,
         backdropCache = glassEngine.backdropCache,
         settingsStore = settingsStore
+    )
+    val themeExporter = ThemeExporter(
+        context = context,
+        settingsStore = settingsStore,
+        iconOverrideDao = database.iconOverrideDao(),
+        themeDao = database.themeDao(),
+        iconEngine = iconEngine,
+        wallpaperApplier = wallpaperApplier
     )
 }
 

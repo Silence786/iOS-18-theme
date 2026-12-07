@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
@@ -23,8 +24,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
+import java.util.zip.ZipInputStream
 
 data class IconPackInfo(
     val packageName: String,
@@ -62,7 +66,7 @@ class IconEngine(
             snapshot.effectiveAccentColor().value.toString(),
             snapshot.selectedIconPack,
             snapshot.legacyBgHandling,
-            "hd288_v2",
+            "hd288_v3",
             overrideHash
         ).joinToString("_").hashCode()
         return "${packageName}_$styleHash"
@@ -174,12 +178,148 @@ class IconEngine(
         val prefix = "${packageName}_"
         memoryCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { memoryCache.remove(it) }
         diskDir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+        _cacheVersion.value++
     }
 
     fun clearCache() {
         memoryCache.evictAll()
         diskDir.listFiles()?.forEach { it.delete() }
         _cacheVersion.value++
+    }
+
+    suspend fun saveCustomAppIcon(
+        packageName: String,
+        styleOverride: IconStyle?,
+        customImageUri: Uri?,
+        resetToDefault: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val customDir = File(context.filesDir, "custom_icons").apply { mkdirs() }
+            val destFile = File(customDir, "${packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.png")
+
+            if (resetToDefault) {
+                if (destFile.exists()) destFile.delete()
+                iconOverrideDao.deleteOverride(packageName)
+                invalidatePackage(packageName)
+                return@withContext Result.success(Unit)
+            }
+
+            val existing = iconOverrideDao.getOverridesOnce().find { it.packageName == packageName }
+            var customPath = existing?.customPath ?: ""
+            if (customImageUri != null) {
+                val bytes = context.contentResolver.openInputStream(customImageUri)?.use { it.readBytes() }
+                    ?: return@withContext Result.failure(IllegalStateException("Unable to read selected icon file"))
+                val raw = decodeBoundedBitmap(bytes, 512)
+                    ?: return@withContext Result.failure(IllegalArgumentException("Selected file is not a valid image (PNG/JPG/WebP)"))
+                customPath = saveScaledIconPng(destFile, raw)
+                raw.recycle()
+            }
+
+            val styleStr = styleOverride?.name ?: ""
+            if (styleStr.isBlank() && customPath.isBlank()) {
+                iconOverrideDao.deleteOverride(packageName)
+            } else {
+                iconOverrideDao.upsertOverride(
+                    IconOverrideEntity(
+                        packageName = packageName,
+                        style = styleStr,
+                        customPath = customPath,
+                        packEntry = existing?.packEntry ?: ""
+                    )
+                )
+            }
+            invalidatePackage(packageName)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Logger.e("IconEngine", "Failed saving custom app icon", t)
+            Result.failure(t)
+        }
+    }
+
+    suspend fun importCustomIconPackZip(
+        zipUri: Uri,
+        installedPackageAndLabels: List<Pair<String, String>>
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        try {
+            val bytes = context.contentResolver.openInputStream(zipUri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalStateException("Cannot open icon pack file"))
+            val customDir = File(context.filesDir, "custom_icons").apply { mkdirs() }
+            val pkgLookup = installedPackageAndLabels.associate { it.first.lowercase(Locale.US) to it.first }
+            val labelLookup = installedPackageAndLabels.associate {
+                normalizeName(it.second) to it.first
+            }
+
+            var appliedCount = 0
+            ZipInputStream(BufferedInputStream(bytes.inputStream())).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val fileName = entry.name.substringAfterLast('/')
+                        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+                        if (ext in setOf("png", "jpg", "jpeg", "webp")) {
+                            val base = fileName.substringBeforeLast('.')
+                            val matchedPkg = pkgLookup[base.lowercase(Locale.US)]
+                                ?: pkgLookup[base.replace('_', '.').lowercase(Locale.US)]
+                                ?: labelLookup[normalizeName(base)]
+                            if (matchedPkg != null) {
+                                val imgBytes = zis.readBytes()
+                                val raw = decodeBoundedBitmap(imgBytes, 512)
+                                if (raw != null) {
+                                    val dest = File(customDir, "${matchedPkg.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.png")
+                                    val path = saveScaledIconPng(dest, raw)
+                                    raw.recycle()
+                                    val existing = iconOverrideDao.getOverridesOnce().find { it.packageName == matchedPkg }
+                                    iconOverrideDao.upsertOverride(
+                                        IconOverrideEntity(
+                                            packageName = matchedPkg,
+                                            style = existing?.style ?: "",
+                                            customPath = path,
+                                            packEntry = existing?.packEntry ?: ""
+                                        )
+                                    )
+                                    appliedCount++
+                                }
+                            }
+                        }
+                    }
+                    entry = zis.nextEntry
+                }
+            }
+            if (appliedCount > 0) {
+                clearCache()
+            }
+            Result.success(appliedCount)
+        } catch (t: Throwable) {
+            Logger.e("IconEngine", "Failed importing icon pack zip", t)
+            Result.failure(t)
+        }
+    }
+
+    private fun normalizeName(raw: String): String =
+        raw.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+
+    private fun decodeBoundedBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        var sample = 1
+        var w = opts.outWidth
+        var h = opts.outHeight
+        while (w / (sample * 2) >= maxDim && h / (sample * 2) >= maxDim) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    private fun saveScaledIconPng(destFile: File, raw: Bitmap): String {
+        val size = 288
+        val scaled = Bitmap.createScaledBitmap(raw, size, size, true)
+        FileOutputStream(destFile).use { out ->
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        if (scaled !== raw) scaled.recycle()
+        return destFile.absolutePath
     }
 
     fun discoverIconPacks(): List<IconPackInfo> {

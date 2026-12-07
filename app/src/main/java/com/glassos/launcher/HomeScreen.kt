@@ -1,8 +1,10 @@
 package com.glassos.launcher
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,6 +37,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,6 +57,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -71,6 +76,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
@@ -80,6 +86,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +117,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -117,6 +125,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -147,6 +156,9 @@ import com.glassos.overlay.LockScreenActivity
 import com.glassos.util.Haptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -162,6 +174,7 @@ internal class HomeTouchGuard {
     var isChildPressed: Boolean = false
 }
 
+@Composable
 internal fun Modifier.appItemGestureHandler(
     item: HomeItemEntity,
     isEditModeProvider: () -> Boolean,
@@ -175,158 +188,173 @@ internal fun Modifier.appItemGestureHandler(
     onDragMove: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit
-): Modifier = this.pointerInput(item.id) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        if (down.isConsumed) return@awaitEachGesture
-        onTouchStateChanged(true)
-        try {
-            val downPos = down.position
-            val slop = viewConfiguration.touchSlop
-            val longPressMs = 340L
-            val currentlyEditMode = isEditModeProvider()
-            var movedDistance = 0f
+): Modifier {
+    val latestItem by rememberUpdatedState(item)
+    val latestIsEditMode by rememberUpdatedState(isEditModeProvider)
+    val latestBounds by rememberUpdatedState(getBoundsInRoot)
+    val latestOnTouchStateChanged by rememberUpdatedState(onTouchStateChanged)
+    val latestOnTap by rememberUpdatedState(onTap)
+    val latestOnLongPressOnly by rememberUpdatedState(onLongPressOnly)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragMove by rememberUpdatedState(onDragMove)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    return this.pointerInput(item.id) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture
+            latestOnTouchStateChanged(true)
             var draggingStarted = false
-            var releasedEarly = false
+            try {
+                val downPos = down.position
+                val slop = viewConfiguration.touchSlop
+                val longPressMs = 340L
+                val currentlyEditMode = latestIsEditMode()
+                var movedDistance = 0f
+                var releasedEarly = false
 
-            val rectAtDown = getBoundsInRoot()
-            val fallbackTopLeft = rectAtDown?.topLeft ?: Offset.Zero
+                val rectAtDown = latestBounds()
+                val fallbackTopLeft = rectAtDown?.topLeft ?: Offset.Zero
 
-            fun toRoot(localPos: Offset): Offset {
-                val latest = getBoundsInRoot()?.topLeft ?: fallbackTopLeft
-                return latest + localPos
-            }
+                fun toRoot(localPos: Offset): Offset {
+                    val latest = latestBounds()?.topLeft ?: fallbackTopLeft
+                    return latest + localPos
+                }
 
-            if (currentlyEditMode) {
-                // In edit mode: moving past slop drags immediately; pure long press opens menu
-                val timedOut = withTimeoutOrNull(longPressMs) {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            releasedEarly = true
-                            break
+                if (currentlyEditMode) {
+                    // In edit mode: moving past slop drags immediately; pure long press opens menu
+                    val timedOut = withTimeoutOrNull(longPressMs) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                releasedEarly = true
+                                break
+                            }
+                            if ((change.position - downPos).getDistance() > slop) {
+                                draggingStarted = true
+                                change.consume()
+                                Haptics.perform(view, Haptics.Type.TAP, hapticStrength)
+                                latestOnDragStart(latestItem, toRoot(change.position))
+                                break
+                            }
                         }
-                        if ((change.position - downPos).getDistance() > slop) {
-                            draggingStarted = true
-                            change.consume()
+                        true
+                    }
+                    if (!draggingStarted && !releasedEarly && timedOut == null) {
+                        Haptics.perform(view, Haptics.Type.LONG_PRESS, hapticStrength)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                latestOnLongPressOnly()
+                                return@awaitEachGesture
+                            }
+                            if ((change.position - downPos).getDistance() > slop) {
+                                draggingStarted = true
+                                change.consume()
+                                latestOnDragStart(latestItem, toRoot(change.position))
+                                break
+                            }
+                        }
+                    } else if (!draggingStarted) {
+                        return@awaitEachGesture
+                    }
+                } else {
+                    val preLongPress = withTimeoutOrNull(longPressMs) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                releasedEarly = true
+                                return@withTimeoutOrNull "RELEASED"
+                            }
+                            movedDistance = (change.position - downPos).getDistance()
+                            if (movedDistance > slop) {
+                                // Fast swipe before long press: yield cleanly to HorizontalPager / vertical swipe
+                                return@withTimeoutOrNull "SWIPED"
+                            }
+                        }
+                        "RELEASED"
+                    }
+
+                    if (preLongPress == "SWIPED") return@awaitEachGesture
+                    if (releasedEarly || preLongPress == "RELEASED") {
+                        if (movedDistance <= slop) {
                             Haptics.perform(view, Haptics.Type.TAP, hapticStrength)
-                            onDragStart(item, toRoot(change.position))
-                            break
+                            latestOnTap()
                         }
+                        return@awaitEachGesture
                     }
-                    true
-                }
-                if (!draggingStarted && !releasedEarly && timedOut == null) {
+
+                    // Long press reached! Give crisp haptic pulse
                     Haptics.perform(view, Haptics.Type.LONG_PRESS, hapticStrength)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            onLongPressOnly()
-                            return@awaitEachGesture
-                        }
-                        if ((change.position - downPos).getDistance() > slop) {
-                            draggingStarted = true
-                            change.consume()
-                            onDragStart(item, toRoot(change.position))
-                            break
+
+                    // Wait up to 170ms while held to detect immediate drag after long-press
+                    val postLongPress = withTimeoutOrNull(170L) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                return@withTimeoutOrNull "LIFTED"
+                            }
+                            if ((change.position - downPos).getDistance() > slop) {
+                                draggingStarted = true
+                                change.consume()
+                                latestOnDragStart(latestItem, toRoot(change.position))
+                                return@withTimeoutOrNull "DRAG"
+                            }
                         }
                     }
-                } else if (!draggingStarted) {
-                    return@awaitEachGesture
-                }
-            } else {
-                val preLongPress = withTimeoutOrNull(longPressMs) {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            releasedEarly = true
-                            return@withTimeoutOrNull "RELEASED"
-                        }
-                        movedDistance = (change.position - downPos).getDistance()
-                        if (movedDistance > slop) {
-                            // Fast swipe before long press: yield cleanly to HorizontalPager / vertical swipe
-                            return@withTimeoutOrNull "SWIPED"
-                        }
-                    }
-                    "RELEASED"
-                }
 
-                if (preLongPress == "SWIPED") return@awaitEachGesture
-                if (releasedEarly || preLongPress == "RELEASED") {
-                    if (movedDistance <= slop) {
-                        Haptics.perform(view, Haptics.Type.TAP, hapticStrength)
-                        onTap()
-                    }
-                    return@awaitEachGesture
-                }
-
-                // Long press reached! Give crisp haptic pulse
-                Haptics.perform(view, Haptics.Type.LONG_PRESS, hapticStrength)
-
-                // Wait up to 170ms while held to detect immediate drag after long-press
-                val postLongPress = withTimeoutOrNull(170L) {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            return@withTimeoutOrNull "LIFTED"
-                        }
-                        if ((change.position - downPos).getDistance() > slop) {
-                            draggingStarted = true
-                            change.consume()
-                            onDragStart(item, toRoot(change.position))
-                            return@withTimeoutOrNull "DRAG"
+                    if (postLongPress == "LIFTED") {
+                        latestOnLongPressOnly()
+                        return@awaitEachGesture
+                    } else if (postLongPress == null) {
+                        // Held stationary without dragging -> open side menu right there!
+                        latestOnLongPressOnly()
+                        // If user slides strongly (> 1.4x slop) while still holding, convert cleanly to drag
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                return@awaitEachGesture
+                            }
+                            if ((change.position - downPos).getDistance() > slop * 1.4f) {
+                                draggingStarted = true
+                                change.consume()
+                                latestOnDragStart(latestItem, toRoot(change.position))
+                                break
+                            }
                         }
                     }
                 }
 
-                if (postLongPress == "LIFTED") {
-                    onLongPressOnly()
-                    return@awaitEachGesture
-                } else if (postLongPress == null) {
-                    // Held stationary without dragging -> open side menu right there!
-                    onLongPressOnly()
-                    // If user slides strongly (> 1.4x slop) while still holding, convert cleanly to drag
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            return@awaitEachGesture
+                if (draggingStarted) {
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                latestOnDragEnd()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            if (delta != Offset.Zero) {
+                                latestOnDragMove(delta)
+                            }
                         }
-                        if ((change.position - downPos).getDistance() > slop * 1.4f) {
-                            draggingStarted = true
-                            change.consume()
-                            onDragStart(item, toRoot(change.position))
-                            break
-                        }
+                    } catch (ce: CancellationException) {
+                        // Origin item may be disposed during cross-page scroll; root drag handler owns completion.
+                        throw ce
+                    } catch (_: Throwable) {
+                        latestOnDragCancel()
                     }
                 }
+            } finally {
+                latestOnTouchStateChanged(false)
             }
-
-            if (draggingStarted) {
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            onDragEnd()
-                            break
-                        }
-                        val delta = change.positionChange()
-                        change.consume()
-                        if (delta != Offset.Zero) {
-                            onDragMove(delta)
-                        }
-                    }
-                } catch (_: Throwable) {
-                    onDragCancel()
-                }
-            }
-        } finally {
-            onTouchStateChanged(false)
         }
     }
 }
@@ -508,11 +536,13 @@ fun HomeScreen(
     }
 
     fun findDropTarget(dragged: HomeItemEntity, posInRoot: Offset): DragDropHit? {
-        val candidates = (activePageItems + dockItems).distinctBy { it.id }
+        val pageNum = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
+        val currentPageItems = gridItemsByPage[pageNum].orEmpty()
+        val candidates = (currentPageItems + dockItems).distinctBy { it.id }
         for (candidate in candidates) {
             if (candidate.id == dragged.id || candidate.type == "WIDGET") continue
             val rect = itemBoundsMap[candidate.id] ?: continue
-            if (rect.inflate(16f).contains(posInRoot)) {
+            if (rect.inflate(18f).contains(posInRoot)) {
                 val moveAction = if (posInRoot.x >= rect.center.x) DragDropAction.MOVE_AFTER else DragDropAction.MOVE_BEFORE
                 return when {
                     dragged.type == "APP" && candidate.type == "APP" && !candidate.isDock -> {
@@ -543,13 +573,33 @@ fun HomeScreen(
         return null
     }
 
-    val currentDropHit = remember(draggingItem, dragFingerPosInRoot, activePageItems, dockItems) {
+    val currentDropHit = remember(draggingItem, dragFingerPosInRoot, activePageItems, dockItems, pagerState.currentPage) {
         val d = draggingItem ?: return@remember null
         findDropTarget(d, dragFingerPosInRoot)
     }
 
     val gridCols = snapshot.gridColumns.coerceIn(3, 6)
     val gridRows = snapshot.gridRows.coerceIn(4, 8)
+
+    fun computeEmptyCell(posInRoot: Offset): Pair<Int, Int>? {
+        val curPage = pagerState.currentPage
+        if (curPage >= visiblePages.size) return null
+        val pageNum = visiblePages.getOrNull(curPage)?.pageIndex ?: return null
+        val (gridRect, colPitch, rowPitch) = pageGridMetricsMap[pageNum] ?: return null
+        if (!gridRect.inflate(56f).contains(posInRoot) || colPitch <= 0f || rowPitch <= 0f) {
+            return null
+        }
+        val itemsOnPage = gridItemsByPage[pageNum].orEmpty()
+        val targetCol = ((posInRoot.x - gridRect.left) / colPitch).toInt().coerceIn(0, gridCols - 1)
+        val targetRow = ((posInRoot.y - gridRect.top) / rowPitch).toInt().coerceIn(0, gridRows - 1)
+        val widgetBlocked = itemsOnPage.any { w ->
+            w.type == "WIDGET" &&
+                targetCol in w.cellX until (w.cellX + w.spanX.coerceIn(1, gridCols)) &&
+                targetRow in w.cellY until (w.cellY + w.spanY.coerceIn(1, gridRows))
+        }
+        return if (widgetBlocked) null else (targetCol to targetRow)
+    }
+
     val hoveredEmptyCell: Pair<Int, Int>? = remember(
         draggingItem,
         dragFingerPosInRoot,
@@ -561,25 +611,16 @@ fun HomeScreen(
         pagerState.currentPage,
         visiblePages.size
     ) {
-        val d = draggingItem ?: return@remember null
-        if (currentDropHit != null || pagerState.currentPage >= visiblePages.size) return@remember null
-        val (gridRect, colPitch, rowPitch) = pageGridMetricsMap[activePageIndex] ?: return@remember null
-        if (!gridRect.inflate(16f).contains(dragFingerPosInRoot) || colPitch <= 0f || rowPitch <= 0f) {
-            return@remember null
-        }
-        val targetCol = ((dragFingerPosInRoot.x - gridRect.left) / colPitch).toInt().coerceIn(0, gridCols - 1)
-        val targetRow = ((dragFingerPosInRoot.y - gridRect.top) / rowPitch).toInt().coerceIn(0, gridRows - 1)
-        val widgetBlocked = activePageItems.any { w ->
-            w.type == "WIDGET" &&
-                targetCol in w.cellX until (w.cellX + w.spanX.coerceIn(1, gridCols)) &&
-                targetRow in w.cellY until (w.cellY + w.spanY.coerceIn(1, gridRows))
-        }
-        if (widgetBlocked) null else (targetCol to targetRow)
+        if (draggingItem == null || currentDropHit != null) return@remember null
+        computeEmptyCell(dragFingerPosInRoot)
     }
 
     fun commitActiveDrop() {
         val d = draggingItem ?: return
-        val hit = findDropTarget(d, dragFingerPosInRoot)
+        val dropPos = dragFingerPosInRoot
+        val curPagerIdx = pagerState.currentPage
+        val targetPageNum = visiblePages.getOrNull(curPagerIdx)?.pageIndex ?: d.pageIndex
+        val hit = findDropTarget(d, dropPos)
         when (hit?.action) {
             DragDropAction.CREATE_FOLDER -> {
                 Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
@@ -601,20 +642,21 @@ fun HomeScreen(
                 onReorderOrMoveItem(d, hit.target, true)
             }
             null -> {
-                val homePageActive = pagerState.currentPage < visiblePages.size
-                val targetCell = hoveredEmptyCell
+                val homePageActive = curPagerIdx < visiblePages.size
+                val targetCell = computeEmptyCell(dropPos)
                 if (homePageActive && targetCell != null) {
                     Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
-                    onMoveItemToCell(d, activePageIndex, targetCell.first, targetCell.second)
-                } else if (homePageActive && (d.pageIndex != activePageIndex || d.isDock)) {
+                    onMoveItemToCell(d, targetPageNum, targetCell.first, targetCell.second)
+                } else if (homePageActive && (d.pageIndex != targetPageNum || d.isDock)) {
                     Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
-                    onMoveItemToPageEnd(d, activePageIndex)
+                    onMoveItemToPageEnd(d, targetPageNum)
                 }
             }
         }
         draggingItem = null
     }
 
+    val latestCommitDrop by rememberUpdatedState(::commitActiveDrop)
     val scaleMultiplier = snapshot.iconSizeScale.coerceIn(0.85f, 1.32f)
     val gridIconDp = (60f * scaleMultiplier).coerceAtMost(74f).dp
 
@@ -624,6 +666,22 @@ fun HomeScreen(
             .onGloballyPositioned { coords ->
                 rootOrigin = coords.positionInRoot()
                 rootWidthPx = coords.size.width.toFloat()
+            }
+            .pointerInput(draggingItem?.id) {
+                if (draggingItem == null) return@pointerInput
+                awaitPointerEventScope {
+                    while (draggingItem != null) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val active = event.changes.firstOrNull { it.pressed }
+                        if (active != null) {
+                            dragFingerPosInRoot = rootOrigin + active.position
+                            active.consume()
+                        } else {
+                            latestCommitDrop()
+                            break
+                        }
+                    }
+                }
             }
     ) {
         GestureDetectorHost(
@@ -699,13 +757,94 @@ fun HomeScreen(
                             onDone = { onSetEditMode(false) }
                         )
                     } else {
-                        // Positioned right at/around front camera cutout height
-                        Box(
+                        // Sleek iOS 18 Liquid Glass Top Status Bar + Dynamic Island Pill + Swipe-Down Control Center Zone
+                        var topBarTime by remember {
+                            mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+                        }
+                        var topBatteryPct by remember {
+                            mutableStateOf(
+                                run {
+                                    val b = runCatching {
+                                        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                                    }.getOrNull()
+                                    val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, 88) ?: 88
+                                    val scl = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+                                    (lvl * 100) / scl
+                                }
+                            )
+                        }
+                        LaunchedEffect(Unit) {
+                            while (true) {
+                                delay(25_000L)
+                                topBarTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                                val b = runCatching {
+                                    context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                                }.getOrNull()
+                                val lvl = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, topBatteryPct) ?: topBatteryPct
+                                val scl = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.coerceAtLeast(1) ?: 100
+                                topBatteryPct = (lvl * 100) / scl
+                            }
+                        }
+                        var topDragAccumY by remember { mutableFloatStateOf(0f) }
+                        var topDragStartX by remember { mutableFloatStateOf(0f) }
+                        var topSwipeTriggered by remember { mutableStateOf(false) }
+
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp, start = 14.dp, end = 14.dp, bottom = 2.dp),
-                            contentAlignment = Alignment.Center
+                                .let { m ->
+                                    if (snapshot.hideStatusBar) m.displayCutoutPadding() else m.statusBarsPadding()
+                                }
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { off ->
+                                            topDragAccumY = 0f
+                                            topDragStartX = off.x
+                                            topSwipeTriggered = false
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            topDragAccumY += dragAmount
+                                            if (!topSwipeTriggered && topDragAccumY > 34f) {
+                                                topSwipeTriggered = true
+                                                change.consume()
+                                                val relX = topDragStartX / size.width.toFloat().coerceAtLeast(1f)
+                                                if (relX < 0.30f && snapshot.swipeDownNotificationShade) {
+                                                    onOpenNotificationShade()
+                                                } else {
+                                                    onOpenControlCenter()
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                .padding(top = 6.dp, start = 12.dp, end = 12.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            if (snapshot.hideStatusBar) {
+                                // Left: iOS Live Clock pill (tap or swipe down for Notification Shade)
+                                Box(
+                                    modifier = Modifier
+                                        .glassPressScale(0.94f)
+                                        .liquidGlass(cornerRadius = 16.dp, tintLevel = GlassTintLevel.ULTRA_THIN, useLiveBlur = false)
+                                        .clickable {
+                                            Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                            onOpenNotificationShade()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = topBarTime,
+                                        color = Color.White,
+                                        style = textStyles.caption1,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.width(4.dp))
+                            }
+
                             DynamicIslandPill(
                                 isLockedMode = false,
                                 onOpenControlCenter = onOpenControlCenter,
@@ -721,6 +860,34 @@ fun HomeScreen(
                                     )
                                 }
                             )
+
+                            if (snapshot.hideStatusBar) {
+                                // Right: Liquid Glass Control Center Trigger Bar (tap or swipe down opens Control Center)
+                                Row(
+                                    modifier = Modifier
+                                        .glassPressScale(0.94f)
+                                        .liquidGlass(cornerRadius = 16.dp, tintLevel = GlassTintLevel.ULTRA_THIN, useLiveBlur = false)
+                                        .clickable {
+                                            Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                            onOpenControlCenter()
+                                        }
+                                        .testTag("home_top_cc_bar")
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Wifi, contentDescription = "Control Center", tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Text(
+                                        text = "$topBatteryPct%",
+                                        color = Color.White,
+                                        style = textStyles.caption2,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Icon(Icons.Rounded.Tune, contentDescription = "Open Control Center", tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(13.dp))
+                                }
+                            } else {
+                                Spacer(Modifier.width(4.dp))
+                            }
                         }
                     }
                 }
@@ -847,6 +1014,7 @@ fun HomeScreen(
 
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 2,
                     userScrollEnabled = draggingItem == null && !isCornerResizing,
                     modifier = Modifier
                         .weight(1f)
@@ -1075,9 +1243,7 @@ fun HomeScreen(
                                                                             draggingItem = dragged
                                                                             dragFingerPosInRoot = startPos
                                                                         },
-                                                                        onDragMove = { delta ->
-                                                                            dragFingerPosInRoot += delta
-                                                                        },
+                                                                        onDragMove = { _ -> },
                                                                         onDragEnd = { commitActiveDrop() },
                                                                         onDragCancel = { draggingItem = null }
                                                                     )
@@ -1179,9 +1345,7 @@ fun HomeScreen(
                                                                             draggingItem = dragged
                                                                             dragFingerPosInRoot = startPos
                                                                         },
-                                                                        onDragMove = { delta ->
-                                                                            dragFingerPosInRoot += delta
-                                                                        },
+                                                                        onDragMove = { _ -> },
                                                                         onDragEnd = { commitActiveDrop() },
                                                                         onDragCancel = { draggingItem = null }
                                                                     )
@@ -1334,7 +1498,7 @@ fun HomeScreen(
                         draggingItem = dragged
                         dragFingerPosInRoot = startPos
                     },
-                    onItemDragMove = { delta -> dragFingerPosInRoot += delta },
+                    onItemDragMove = { _ -> },
                     onItemDragEnd = { commitActiveDrop() },
                     onItemDragCancel = { draggingItem = null }
                 )
@@ -1866,9 +2030,9 @@ private fun HomeCustomizeBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("More Options", color = Color.White, style = textStyles.caption1)
+                    Text("Customize Icons", color = Color.White, style = textStyles.caption1)
                 }
             }
         }
@@ -2051,6 +2215,12 @@ private fun EditAppAppearanceDialog(
     var selectedStyle by remember(item.id) { mutableStateOf<IconStyle?>(null) }
     var pickedPhotoUri by remember(item.id) { mutableStateOf<Uri?>(null) }
 
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) pickedPhotoUri = uri
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -2083,7 +2253,7 @@ private fun EditAppAppearanceDialog(
                 val previewImg = remember(currentBitmap) { currentBitmap?.asImageBitmap() }
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(60.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF181920)),
                     contentAlignment = Alignment.Center
@@ -2105,15 +2275,28 @@ private fun EditAppAppearanceDialog(
                         Text(defaultLabel.take(1).uppercase(), color = Color.White, style = textStyles.title2)
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier.weight(1f)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (pickedPhotoUri != null) "Photo Selected" else "Choose Icon Photo")
+                    OutlinedButton(
+                        onClick = { filePicker.launch(arrayOf("image/*", "*/*")) },
+                        modifier = Modifier.fillMaxWidth().testTag("import_icon_file_button")
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (pickedPhotoUri != null) "Icon File Selected" else "Import Icon File")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Choose Photo")
+                    }
                 }
             }
 
@@ -2136,11 +2319,11 @@ private fun EditAppAppearanceDialog(
             ) {
                 val styleChoices: List<Pair<IconStyle?, String>> = listOf(
                     null to "Theme Default",
+                    IconStyle.ORIGINAL to "Original",
                     IconStyle.IOS_DARK to "iOS Dark",
                     IconStyle.LIQUID_GLASS to "Liquid Glass",
                     IconStyle.FROSTED_TILE to "Frosted",
-                    IconStyle.TINTED_MONO to "Mono",
-                    IconStyle.ORIGINAL to "Original"
+                    IconStyle.TINTED_MONO to "Mono"
                 )
                 styleChoices.forEach { (st, title) ->
                     val active = selectedStyle == st
@@ -2429,7 +2612,7 @@ fun QuickActionSpotlightOverlay(
                             HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
 
-                        QuickActionRow(Icons.Rounded.Edit, "Rename & Icon", onClick = onRenameAndEditIcon)
+                        QuickActionRow(Icons.Rounded.Edit, "Customize Icon & Name", onClick = onRenameAndEditIcon)
                         QuickActionRow(Icons.Rounded.Edit, "Edit Home Screen", onClick = onEnterEditMode)
                         QuickActionRow(Icons.Rounded.Tune, "Customize Size", onClick = onOpenCustomize)
                         QuickActionRow(Icons.Rounded.PushPin, "Pin Shortcut", onClick = onPinGlassShortcut)

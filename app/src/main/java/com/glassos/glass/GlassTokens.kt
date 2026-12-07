@@ -340,7 +340,7 @@ data class ThemeSnapshot(
     val showNotificationDots: Boolean = true,
     val showNotificationCount: Boolean = true,
     val showAppLibrary: Boolean = true,
-    val hideStatusBar: Boolean = false,
+    val hideStatusBar: Boolean = true,
     val hideNavBar: Boolean = false,
     val autoAddNewApps: Boolean = true,
     val folderStyle: String = "glass",
@@ -375,9 +375,10 @@ data class ThemeSnapshot(
 
     // Control Center & Gestures
     val controlCenterLayout: ControlCenterLayout = ControlCenterLayout.IOS,
-    val hotZoneWidthDp: Float = 24f,
+    val hotZoneWidthDp: Float = 88f,
     val hotZoneHeightFraction: Float = 0.35f,
     val hapticStrength: Float = 0.8f,
+    val liquidVolumeHudEnabled: Boolean = true,
     val dynamicIslandEnabled: Boolean = true,
     val dynamicIslandScale: Float = 1.0f,
     val dynamicIslandOffsetX: Float = 0f,

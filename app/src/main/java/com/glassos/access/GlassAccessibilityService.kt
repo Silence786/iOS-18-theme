@@ -2,8 +2,13 @@ package com.glassos.access
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
+import android.provider.Settings
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import com.glassos.GlassApp
+import com.glassos.overlay.LiquidGlassVolumeHudState
 import com.glassos.overlay.OverlayService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,8 +35,45 @@ class GlassAccessibilityService : AccessibilityService() {
             val pkg = event.packageName?.toString()
             if (!pkg.isNullOrBlank()) {
                 _foregroundPackage.value = pkg
+                // If SystemUI Notification/QuickSettings tries to race our Control Center edge pull, dismiss SystemUI shade immediately
+                if (pkg == "com.android.systemui" &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    OverlayService.wasHotZoneTriggeredRecently()
+                ) {
+                    performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                    OverlayService.triggerShowControlCenter(this)
+                }
             }
         }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event == null) return false
+        val keyCode = event.keyCode
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return false
+        }
+
+        val app = applicationContext as? GlassApp
+        val enabled = app?.container?.settingsStore?.snapshot?.value?.liquidVolumeHudEnabled ?: true
+        if (!enabled) return false
+
+        val canRenderOverlay = LiquidGlassVolumeHudState.isInAppHostActive || Settings.canDrawOverlays(this)
+        if (!canRenderOverlay) return false
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val direction = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                AudioManager.ADJUST_RAISE
+            } else {
+                AudioManager.ADJUST_LOWER
+            }
+            LiquidGlassVolumeHudState.adjustVolumeFromHardwareKey(this, direction)
+            if (!LiquidGlassVolumeHudState.isInAppHostActive) {
+                OverlayService.triggerVolumeHud(this)
+            }
+        }
+        // Consume both ACTION_DOWN and ACTION_UP so Android's stock system volume popup doesn't appear
+        return true
     }
 
     override fun onInterrupt() = Unit
@@ -82,11 +124,7 @@ class GlassAccessibilityService : AccessibilityService() {
 
         fun openControlCenterFromService() {
             val svc = instance ?: return
-            svc.startService(
-                Intent(svc, OverlayService::class.java).apply {
-                    action = OverlayService.ACTION_SHOW_CONTROL_CENTER
-                }
-            )
+            OverlayService.triggerShowControlCenter(svc)
         }
     }
 }

@@ -2,9 +2,11 @@ package com.glassos.overlay
 
 import android.content.Intent
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -75,6 +77,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassos.GlassApp
 import com.glassos.glass.BlurredBackdropLayer
@@ -156,6 +161,24 @@ class LockScreenActivity : AppCompatActivity() {
                 animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
                 label = "colon_alpha"
             )
+
+            LifecycleResumeEffect(Unit) {
+                LiquidGlassVolumeHudState.isInAppHostActive = true
+                onPauseOrDispose {
+                    LiquidGlassVolumeHudState.isInAppHostActive = false
+                }
+            }
+
+            LaunchedEffect(snapshot.hideStatusBar) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (snapshot.hideStatusBar) {
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                }
+            }
 
             LaunchedEffect(Unit) {
                 appeared = true
@@ -599,11 +622,32 @@ class LockScreenActivity : AppCompatActivity() {
                         ControlCenterOverlay(
                             activeTiles = tiles,
                             settingsStore = c.settingsStore,
+                            useInternalBlurBackdrop = true,
                             onClose = { showInLockCc = false }
                         )
                     }
+
+                    LiquidGlassVolumeBarOverlay(alignRightSide = true)
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val snap = (application as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        if (snap?.liquidVolumeHudEnabled != false &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                }
+                LiquidGlassVolumeHudState.adjustVolumeFromHardwareKey(this, dir)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }

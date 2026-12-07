@@ -184,4 +184,123 @@ class GlassOsUnitTest {
         assertFalse(appB.cellX in 0..1 && appB.cellY in 2..3)
         assertNotEquals(appA.cellX to appA.cellY, appB.cellX to appB.cellY)
     }
+
+    @Test
+    fun themeJsonParserHandlesFlexibleFormatsAndRejectsUnrelatedJson() {
+        // 1) BOM + simplified custom JSON with hex color string & partial keys
+        val customJson = "\uFEFF" + """
+            {
+              "name": "Midnight Neon",
+              "accentColor": "#FF375F",
+              "glassPreset": "FROSTED",
+              "blurRadiusDp": 42,
+              "gridColumns": 5,
+              "gridRows": 7,
+              "iconStyle": "LIQUID_GLASS"
+            }
+        """.trimIndent()
+        val parsed = com.glassos.theme.ThemeExporter.parseThemeJson(customJson, fallbackName = "Fallback")
+        assertTrue(parsed != null)
+        assertEquals("Midnight Neon", parsed!!.name)
+        assertEquals(0xFFFF375FL, parsed.snapshot.accentColorHex)
+        assertEquals(GlassPreset.FROSTED, parsed.snapshot.glassPreset)
+        assertEquals(42f, parsed.snapshot.blurRadiusDp, 0.01f)
+        assertEquals(5, parsed.snapshot.gridColumns)
+        assertEquals(7, parsed.snapshot.gridRows)
+        assertEquals(IconStyle.LIQUID_GLASS, parsed.snapshot.iconStyle)
+
+        // 2) Wrapped {"theme": {...}} without "id" field
+        val wrapped = """
+            {
+              "theme": {
+                "title": "Wrapped Slate",
+                "snapshot": {
+                  "blurRadiusDp": 20.5,
+                  "darkMode": true
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedWrapped = com.glassos.theme.ThemeExporter.parseThemeJson(wrapped)
+        assertTrue(parsedWrapped != null)
+        assertEquals("Wrapped Slate", parsedWrapped!!.name)
+        assertEquals(20.5f, parsedWrapped.snapshot.blurRadiusDp, 0.01f)
+        assertTrue(parsedWrapped.id.isNotBlank())
+
+        // 3) Unrelated JSON object returns null instead of crashing or silently applying empty theme
+        val unrelated = """{"hello": "world", "count": 3}"""
+        assertNull(com.glassos.theme.ThemeExporter.parseThemeJson(unrelated))
+    }
+
+    @Test
+    fun iosDarkIconPackAssignsDistinctIconsWithoutCollisions() {
+        val telegram = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("org.telegram.messenger", "Telegram")
+        val whatsapp = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.whatsapp", "WhatsApp")
+        val messenger = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.facebook.orca", "Messenger")
+        val sms = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.apps.messaging", "Messages")
+        val drive = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.apps.docs", "Drive")
+        val files = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.apps.nbu.files", "Files")
+        val gmail = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.gm", "Gmail")
+        val chrome = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.android.chrome", "Chrome")
+        val youtube = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.youtube", "YouTube")
+        val spotify = com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.spotify.music", "Spotify")
+
+        assertEquals("TELEGRAM", telegram)
+        assertEquals("WHATSAPP", whatsapp)
+        assertEquals("MESSENGER", messenger)
+        assertEquals("MESSAGES", sms)
+        assertEquals("GOOGLE_DRIVE", drive)
+        assertEquals("FILES", files)
+        assertEquals("GMAIL", gmail)
+        assertEquals("CHROME", chrome)
+        assertEquals("YOUTUBE", youtube)
+        assertEquals("SPOTIFY", spotify)
+
+        // Ensure all 10 are completely distinct
+        val resolvedSet = setOf(telegram, whatsapp, messenger, sms, drive, files, gmail, chrome, youtube, spotify)
+        assertEquals(10, resolvedSet.size)
+
+        // Ensure unrelated package containing "gm" or "pay" substring doesn't false-match Mail or Wallet
+        assertNull(com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.figma.mirror", "Figma"))
+        assertNull(com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.example.display", "Display"))
+        // Google Docs editor shouldn't masquerade as Google Drive
+        assertNull(com.glassos.icons.Ios18DarkIconPack.resolveIconKindName("com.google.android.apps.docs.editors.docs", "Docs"))
+    }
+
+    @Test
+    fun liquidGlassVolumeHudComputesFractionAndEdgeBumps() {
+        val mid = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = 8,
+            maxVol = 15,
+            direction = 1,
+            nowMs = 1000L
+        )
+        assertTrue(mid.visible)
+        assertEquals(0, mid.edgeBump)
+        assertEquals(8f / 15f, mid.fraction, 0.001f)
+
+        val topBump = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = 20,
+            maxVol = 15,
+            direction = 1,
+            nowMs = 2000L
+        )
+        assertEquals(15, topBump.volume)
+        assertEquals(1f, topBump.fraction, 0.001f)
+        assertEquals(1, topBump.edgeBump)
+
+        val bottomBump = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = -2,
+            maxVol = 15,
+            direction = -1,
+            nowMs = 3000L
+        )
+        assertEquals(0, bottomBump.volume)
+        assertEquals(0f, bottomBump.fraction, 0.001f)
+        assertEquals(-1, bottomBump.edgeBump)
+
+        val defaults = ThemeSnapshot()
+        assertTrue(defaults.hideStatusBar)
+        assertTrue(defaults.liquidVolumeHudEnabled)
+    }
 }

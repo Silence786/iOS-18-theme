@@ -9,11 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -31,8 +33,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.R
 import com.glassos.GlassApp
-import com.glassos.MainActivity
 import com.glassos.glass.GlassThemeProvider
+import kotlin.math.abs
 
 class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -44,6 +46,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var windowManager: WindowManager? = null
     private var hotZoneView: View? = null
     private var controlCenterView: ComposeView? = null
+    private var volumeHudView: ComposeView? = null
     private var dynamicIslandView: ComposeView? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -96,6 +99,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         when (intent?.action) {
             ACTION_SHOW_CONTROL_CENTER -> showControlCenter()
             ACTION_HIDE_CONTROL_CENTER -> hideControlCenter()
+            ACTION_SHOW_VOLUME_HUD -> showVolumeHud()
             ACTION_REFRESH_OVERLAYS -> {
                 detachAllOverlays()
                 if (Settings.canDrawOverlays(this)) {
@@ -134,13 +138,19 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         val app = applicationContext as? GlassApp ?: return
         val snap = app.container.settingsStore.snapshot.value
         val density = resources.displayMetrics.density
-        val widthPx = (snap.hotZoneWidthDp * density).toInt().coerceIn(28, 120)
-        // Thin status-bar edge strip so it never blocks top-right buttons inside apps
-        val heightPx = (36f * density).toInt().coerceIn(24, 96)
+        val statusBarRes = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBarPx = if (statusBarRes > 0) resources.getDimensionPixelSize(statusBarRes) else (32 * density).toInt()
+        val widthPx = (maxOf(snap.hotZoneWidthDp, 108f) * density).toInt().coerceIn(80, 420)
+        val heightPx = (statusBarPx + (14f * density).toInt()).coerceIn(48, 180)
+
+        var downY = 0f
+        var triggeredInGesture = false
 
         val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (velocityY > 360f) {
+                if (velocityY > 220f && !triggeredInGesture) {
+                    triggeredInGesture = true
+                    recordHotZoneTrigger()
                     showControlCenter()
                     return true
                 }
@@ -149,13 +159,35 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         })
 
         val view = View(this).apply {
-            setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+            setOnTouchListener { _, event ->
+                detector.onTouchEvent(event)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = event.rawY
+                        triggeredInGesture = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = event.rawY - downY
+                        if (!triggeredInGesture && dy > 24f) {
+                            triggeredInGesture = true
+                            recordHotZoneTrigger()
+                            showControlCenter()
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        triggeredInGesture = false
+                    }
+                }
+                true
+            }
         }
         val params = WindowManager.LayoutParams(
             widthPx,
             heightPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -168,7 +200,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     private fun attachDynamicIslandIfEnabled() {
         // LauncherActivity and LockScreenActivity already render interactive DynamicIslandPill
-        // aligned with the front camera cutout; keep Control Center overlay & lock trigger active cleanly.
+        // aligned with the front camera cutout; keep Control Center overlay & volume HUD active cleanly.
     }
 
     fun showControlCenter() {
@@ -177,6 +209,24 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         val compose = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@OverlayService)
             setViewTreeSavedStateRegistryOwner(this@OverlayService)
+            isFocusableInTouchMode = true
+            setOnKeyListener { _, keyCode, event ->
+                when {
+                    keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP -> {
+                        hideControlCenter()
+                        true
+                    }
+                    (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
+                        app.container.settingsStore.snapshot.value.liquidVolumeHudEnabled -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            val dir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                            LiquidGlassVolumeHudState.adjustVolumeFromHardwareKey(this@OverlayService, dir)
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
             setContent {
                 val snap by app.container.settingsStore.snapshot.collectAsStateWithLifecycle()
                 val tiles by app.container.settingsStore.ccTiles.collectAsStateWithLifecycle()
@@ -184,7 +234,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     ControlCenterOverlay(
                         activeTiles = tiles,
                         settingsStore = app.container.settingsStore,
-                        useInternalBlurBackdrop = true,
+                        useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
                         onClose = { hideControlCenter() }
                     )
                 }
@@ -197,14 +247,15 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
             PixelFormat.TRANSLUCENT
         ).apply {
-            dimAmount = 0.25f
+            dimAmount = 0.28f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                blurBehindRadius = 96
+                blurBehindRadius = 115
             }
         }
         runCatching {
             windowManager?.addView(compose, params)
+            compose.requestFocus()
             controlCenterView = compose
         }
     }
@@ -216,8 +267,53 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         controlCenterView = null
     }
 
+    fun showVolumeHud() {
+        if (LiquidGlassVolumeHudState.isInAppHostActive) return
+        if (volumeHudView != null || !Settings.canDrawOverlays(this)) return
+        val app = applicationContext as? GlassApp ?: return
+        val density = resources.displayMetrics.density
+
+        val compose = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@OverlayService)
+            setViewTreeSavedStateRegistryOwner(this@OverlayService)
+            setContent {
+                val snap by app.container.settingsStore.snapshot.collectAsStateWithLifecycle()
+                GlassThemeProvider(snapshot = snap, engine = app.container.glassEngine) {
+                    LiquidGlassVolumeBarOverlay(
+                        alignRightSide = true,
+                        onFullyHidden = { hideVolumeHud() }
+                    )
+                }
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            (88f * density).toInt(),
+            (250f * density).toInt(),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            y = -(54f * density).toInt()
+        }
+        runCatching {
+            windowManager?.addView(compose, params)
+            volumeHudView = compose
+        }
+    }
+
+    fun hideVolumeHud() {
+        volumeHudView?.let { v ->
+            runCatching { windowManager?.removeView(v) }
+        }
+        volumeHudView = null
+    }
+
     private fun detachAllOverlays() {
         hideControlCenter()
+        hideVolumeHud()
         hotZoneView?.let { runCatching { windowManager?.removeView(it) } }
         hotZoneView = null
         dynamicIslandView?.let { runCatching { windowManager?.removeView(it) } }
@@ -238,6 +334,38 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         private const val NOTIFICATION_ID = 4101
         const val ACTION_SHOW_CONTROL_CENTER = "com.glassos.overlay.SHOW_CC"
         const val ACTION_HIDE_CONTROL_CENTER = "com.glassos.overlay.HIDE_CC"
+        const val ACTION_SHOW_VOLUME_HUD = "com.glassos.overlay.SHOW_VOL"
         const val ACTION_REFRESH_OVERLAYS = "com.glassos.overlay.REFRESH"
+
+        @Volatile
+        private var lastHotZoneTriggerMs: Long = 0L
+
+        fun recordHotZoneTrigger() {
+            lastHotZoneTriggerMs = System.currentTimeMillis()
+        }
+
+        fun wasHotZoneTriggeredRecently(windowMs: Long = 1100L): Boolean {
+            return abs(System.currentTimeMillis() - lastHotZoneTriggerMs) <= windowMs
+        }
+
+        fun triggerShowControlCenter(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, OverlayService::class.java).apply {
+                        action = ACTION_SHOW_CONTROL_CENTER
+                    }
+                )
+            }
+        }
+
+        fun triggerVolumeHud(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, OverlayService::class.java).apply {
+                        action = ACTION_SHOW_VOLUME_HUD
+                    }
+                )
+            }
+        }
     }
 }

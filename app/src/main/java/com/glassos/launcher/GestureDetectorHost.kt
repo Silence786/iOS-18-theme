@@ -98,11 +98,11 @@ fun GestureDetectorHost(
                         onVerticalDragEnd()
                         if (dragStartedOnChild > 0.5f || isTouchBlockedByChild()) return@detectDragGestures
                         val w = size.width.toFloat().coerceAtLeast(1f)
-                        if (accumDy > 110f && abs(accumDy) > abs(accumDx)) {
+                        if (accumDy > 84f && abs(accumDy) > abs(accumDx)) {
                             val relX = startX / w
                             when {
-                                relX > 0.68f -> onSwipeDownRight()
-                                relX < 0.32f -> onSwipeDownLeft()
+                                relX > 0.56f -> onSwipeDownRight()
+                                relX < 0.28f -> onSwipeDownLeft()
                                 else -> onSwipeDownCenter()
                             }
                         } else if (accumDy < -120f && abs(accumDy) > abs(accumDx)) {

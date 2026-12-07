@@ -1,9 +1,11 @@
 package com.glassos
 
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -76,6 +78,8 @@ import com.glassos.glass.ThemeMode
 import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.launcher.LauncherActivity
+import com.glassos.overlay.LiquidGlassVolumeBarOverlay
+import com.glassos.overlay.LiquidGlassVolumeHudState
 import com.glassos.overlay.LockScreenStudioScreen
 import com.glassos.overlay.OverlayService
 import com.glassos.settings.SettingsCategory
@@ -120,7 +124,8 @@ class MainActivity : AppCompatActivity() {
             permissionManager = c.permissionManager,
             themeRepository = c.themeRepository,
             themeExporter = c.themeExporter,
-            homeDao = c.database.homeDao()
+            homeDao = c.database.homeDao(),
+            iconOverrideDao = c.database.iconOverrideDao()
         )
 
         val initialTab = when {
@@ -155,8 +160,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             LifecycleResumeEffect(Unit) {
+                LiquidGlassVolumeHudState.isInAppHostActive = true
                 c.permissionManager.refresh()
-                onPauseOrDispose { }
+                onPauseOrDispose {
+                    LiquidGlassVolumeHudState.isInAppHostActive = false
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -354,10 +362,30 @@ class MainActivity : AppCompatActivity() {
                                 onClick = { activeTab = 3 }
                             )
                         }
+
+                        LiquidGlassVolumeBarOverlay(alignRightSide = true)
                     }
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val snap = (application as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        if (snap?.liquidVolumeHudEnabled != false &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                }
+                LiquidGlassVolumeHudState.adjustVolumeFromHardwareKey(this, dir)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 

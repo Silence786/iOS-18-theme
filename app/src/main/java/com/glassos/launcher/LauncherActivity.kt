@@ -1,9 +1,11 @@
 package com.glassos.launcher
 
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassos.GlassApp
@@ -49,6 +53,8 @@ import com.glassos.glass.GlassMotion
 import com.glassos.glass.GlassThemeProvider
 import com.glassos.overlay.ControlCenterOverlay
 import com.glassos.overlay.GlassNotificationListenerService
+import com.glassos.overlay.LiquidGlassVolumeBarOverlay
+import com.glassos.overlay.LiquidGlassVolumeHudState
 import com.glassos.overlay.NotificationShadeOverlay
 import com.glassos.overlay.OverlayService
 import kotlinx.coroutines.delay
@@ -116,8 +122,22 @@ class LauncherActivity : AppCompatActivity() {
 
             LifecycleResumeEffect(Unit) {
                 isLaunchingApp.value = false
+                LiquidGlassVolumeHudState.isInAppHostActive = true
                 c.permissionManager.refresh()
-                onPauseOrDispose { }
+                onPauseOrDispose {
+                    LiquidGlassVolumeHudState.isInAppHostActive = false
+                }
+            }
+
+            LaunchedEffect(snapshot.hideStatusBar) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (snapshot.hideStatusBar) {
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                }
             }
 
             LaunchedEffect(Unit) {
@@ -170,7 +190,7 @@ class LauncherActivity : AppCompatActivity() {
                     label = "home_scale"
                 )
                 val homeBlurDp by animateDpAsState(
-                    targetValue = if (overlayActive && !snapshot.reduceTransparency) 24.dp else 0.dp,
+                    targetValue = if (overlayActive && !snapshot.reduceTransparency) 34.dp else 0.dp,
                     animationSpec = tween(220),
                     label = "home_blur"
                 )
@@ -461,9 +481,29 @@ class LauncherActivity : AppCompatActivity() {
                             Spacer(Modifier.width(8.dp))
                         }
                     }
+
+                    LiquidGlassVolumeBarOverlay(alignRightSide = true)
                 }
             }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val snap = (application as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        if (snap?.liquidVolumeHudEnabled != false &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                }
+                LiquidGlassVolumeHudState.adjustVolumeFromHardwareKey(this, dir)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {

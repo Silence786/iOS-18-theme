@@ -12,7 +12,9 @@ import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,15 +35,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.FlashlightOn
@@ -52,11 +61,9 @@ import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,14 +76,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.glassos.data.SettingsStore
 import com.glassos.glass.BlurredBackdropLayer
@@ -91,6 +107,10 @@ import com.glassos.glass.ThemeMode
 import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -120,7 +140,7 @@ fun ControlCenterOverlay(
         label = "cc_alpha"
     )
     val slideY by animateFloatAsState(
-        targetValue = if (visible) 0f else -44f,
+        targetValue = if (visible) 0f else -52f,
         animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
         label = "cc_slide"
     )
@@ -130,11 +150,19 @@ fun ControlCenterOverlay(
     var volumeFraction by remember {
         mutableFloatStateOf((audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8) / maxVol.toFloat())
     }
+    // Keep Control Center volume bar live-synced with hardware volume button presses
+    val hudState by LiquidGlassVolumeHudState.state.collectAsStateWithLifecycle()
+    LaunchedEffect(hudState.lastUpdatedMs) {
+        if (hudState.lastUpdatedMs > 0L) {
+            volumeFraction = hudState.fraction
+        }
+    }
+
     var brightnessFraction by remember {
         mutableFloatStateOf(
             runCatching {
                 Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
-            }.getOrDefault(0.6f)
+            }.getOrDefault(0.65f)
         )
     }
     var torchOn by remember { mutableStateOf(false) }
@@ -156,6 +184,7 @@ fun ControlCenterOverlay(
     val batterySaverOn = remember {
         context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
     }
+    val timeText = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
 
     Box(
         modifier = Modifier
@@ -163,23 +192,33 @@ fun ControlCenterOverlay(
             .clickable(onClick = onClose)
             .pointerInput(Unit) {
                 detectVerticalDragGestures { _, dragAmount ->
-                    if (dragAmount < -45f) onClose()
+                    if (dragAmount < -42f) onClose()
                 }
             }
+            .testTag("control_center_overlay")
     ) {
         if (useInternalBlurBackdrop) {
             BlurredBackdropLayer(
                 heavyBlur = true,
-                scrimAlpha = 0.42f,
-                extraBlurDp = 32.dp,
+                scrimAlpha = 0.46f,
+                extraBlurDp = 36.dp,
                 modifier = Modifier.alpha(enterAlpha)
             )
         } else {
+            // Frosted atmospheric radial scrim allowing live 34dp blurred wallpaper & icons / FLAG_BLUR_BEHIND to shine through
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(enterAlpha)
-                    .background(Color(0x66060912))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0x68050812),
+                                Color(0x52080B16),
+                                Color(0x7004060D)
+                            )
+                        )
+                    )
             )
         }
 
@@ -188,7 +227,7 @@ fun ControlCenterOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(18.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
                 .graphicsLayer {
                     scaleX = enterScale
                     scaleY = enterScale
@@ -199,42 +238,84 @@ fun ControlCenterOverlay(
                 .clickable(enabled = false) {},
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
+            // Sleek iOS 18 Liquid Glass Top Control Bar & Pull Handle
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column {
-                    Text("Control Center", color = Color.White, style = textStyles.title2)
-                    Text(
-                        stringResource(R.string.developed_by_silence),
-                        color = Color.White.copy(alpha = 0.6f),
-                        style = textStyles.caption2
-                    )
-                }
                 Box(
                     modifier = Modifier
-                        .glassPressScale()
-                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .width(46.dp)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.48f))
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Close", color = snapshot.effectiveAccentColor(), style = textStyles.headline)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = timeText,
+                            color = Color.White,
+                            style = textStyles.headline,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Column {
+                            Text("Control Center", color = Color.White, style = textStyles.subhead)
+                            Text(
+                                stringResource(R.string.developed_by_silence),
+                                color = Color.White.copy(alpha = 0.62f),
+                                style = textStyles.caption2
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .glassPressScale()
+                            .liquidGlass(
+                                cornerRadius = GlassRadii.xlarge,
+                                tintLevel = GlassTintLevel.THIN,
+                                accentTint = snapshot.effectiveAccentColor()
+                            )
+                            .clickable(onClick = onClose)
+                            .testTag("control_center_close_btn")
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close Control Center", tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text("Done", color = Color.White, style = textStyles.caption1)
+                        }
+                    }
                 }
             }
 
-            // Top row: Connectivity block + Media glass card
+            // Top Cluster: Connectivity 2x2 Glass Card + Now Playing Card
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Connectivity 2x2 glass capsule
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .height(152.dp)
                         .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.SpaceEvenly
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -286,7 +367,7 @@ fun ControlCenterOverlay(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(148.dp)
+                        .height(152.dp)
                         .glassPressScale(0.95f)
                         .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
                         .padding(14.dp),
@@ -295,72 +376,56 @@ fun ControlCenterOverlay(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Now Playing", color = Color.White.copy(alpha = 0.7f), style = textStyles.caption1)
+                        Text("Now Playing", color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
                     }
                     Text(
-                        if (GlassNotificationListenerService.isConnected.value) "Audio Ready" else "Grant Notification Access for live track",
+                        if (GlassNotificationListenerService.isConnected.value) "Audio Ready" else "Notification Access optional for live track",
                         color = Color.White,
                         style = textStyles.footnote,
                         maxLines = 2
                     )
-                    Text("Tap media app to resume", color = Color.White.copy(alpha = 0.6f), style = textStyles.caption2)
+                    Text("Use side keys or slider", color = Color.White.copy(alpha = 0.62f), style = textStyles.caption2)
                 }
             }
 
-            // Brightness & Volume Sliders
+            // Middle Cluster: 100% iPhone Vertical Liquid Glass Brightness & Volume Capsule Bars
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
-                        .padding(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Brightness6, contentDescription = "Brightness", tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Brightness", color = Color.White, style = textStyles.caption1)
-                    }
-                    Slider(
-                        value = brightnessFraction,
-                        onValueChange = { v ->
-                            brightnessFraction = v
-                            if (Settings.System.canWrite(context)) {
-                                Settings.System.putInt(
-                                    context.contentResolver,
-                                    Settings.System.SCREEN_BRIGHTNESS,
-                                    (v * 255).toInt().coerceIn(5, 255)
-                                )
-                            }
-                        }
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
-                        .padding(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.VolumeUp, contentDescription = "Volume", tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Volume", color = Color.White, style = textStyles.caption1)
-                    }
-                    Slider(
-                        value = volumeFraction,
-                        onValueChange = { v ->
-                            volumeFraction = v
-                            audioManager?.setStreamVolume(
-                                AudioManager.STREAM_MUSIC,
-                                (v * maxVol).toInt().coerceIn(0, maxVol),
-                                0
+                LiquidGlassControlBar(
+                    label = "Brightness",
+                    fraction = brightnessFraction,
+                    icon = if (brightnessFraction > 0.45f) Icons.Rounded.BrightnessHigh else Icons.Rounded.BrightnessLow,
+                    modifier = Modifier.weight(1f),
+                    onFractionChange = { v ->
+                        brightnessFraction = v
+                        if (Settings.System.canWrite(context)) {
+                            Settings.System.putInt(
+                                context.contentResolver,
+                                Settings.System.SCREEN_BRIGHTNESS,
+                                (v * 255).toInt().coerceIn(5, 255)
                             )
                         }
-                    )
+                    }
+                )
+
+                val volIcon = when {
+                    volumeFraction <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeOff
+                    volumeFraction < 0.34f -> Icons.AutoMirrored.Rounded.VolumeMute
+                    volumeFraction < 0.68f -> Icons.AutoMirrored.Rounded.VolumeDown
+                    else -> Icons.AutoMirrored.Rounded.VolumeUp
                 }
+                LiquidGlassControlBar(
+                    label = "Volume",
+                    fraction = volumeFraction,
+                    icon = volIcon,
+                    modifier = Modifier.weight(1f),
+                    onFractionChange = { v ->
+                        volumeFraction = v
+                        LiquidGlassVolumeHudState.setVolumeFromTouch(context, v)
+                    }
+                )
             }
 
             // Quick Action Tiles Grid (iOS / Compact / Wide)
@@ -451,6 +516,104 @@ fun ControlCenterOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Vertical iOS 18 Liquid Glass Capsule Slider for Brightness and Media Volume.
+ */
+@Composable
+private fun LiquidGlassControlBar(
+    label: String,
+    fraction: Float,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onFractionChange: (Float) -> Unit
+) {
+    val view = LocalView.current
+    val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
+    var heightPx by remember { mutableFloatStateOf(360f) }
+
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "cc_glass_bar_fill"
+    )
+    val pct = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
+    val barHeight = 148.dp
+
+    Box(
+        modifier = modifier
+            .height(barHeight)
+            .onSizeChanged { if (it.height > 0) heightPx = it.height.toFloat() }
+            .liquidGlass(cornerRadius = 28.dp, tintLevel = GlassTintLevel.CHROME)
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0x70070910))
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        val next = (1f - offset.y / heightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        onFractionChange(next)
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                    },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        val next = (1f - change.position.y / heightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        onFractionChange(next)
+                    }
+                )
+            }
+            .drawWithContent {
+                drawContent()
+                val r = 28.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.56f),
+                            Color.White.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.28f)
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+            },
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        // Liquid white fill rising from bottom
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barHeight * animatedFraction)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.94f),
+                            Color(0xFFE5EDF9).copy(alpha = 0.84f)
+                        )
+                    )
+                )
+        )
+
+        val fgTint = if (animatedFraction > 0.28f) Color(0xFF101218) else Color.White
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = fgTint, modifier = Modifier.size(24.dp))
+            Text(
+                text = "$label · $pct%",
+                color = fgTint.copy(alpha = 0.85f),
+                style = textStyles.caption2,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

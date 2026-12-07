@@ -425,47 +425,12 @@ class LauncherViewModel(
             val cleanLabel = if (resetToDefault) null else customLabel?.trim()?.ifBlank { null }
             homeDao.updateItem(item.copy(labelOverride = cleanLabel))
 
-            val customDir = File(context.filesDir, "custom_icons").apply { mkdirs() }
-            val destFile = File(customDir, "${item.packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.png")
-
-            if (resetToDefault) {
-                if (destFile.exists()) destFile.delete()
-                iconOverrideDao.deleteOverride(item.packageName)
-            } else {
-                val existing = iconOverrideDao.getOverridesOnce().find { it.packageName == item.packageName }
-                var customPath = existing?.customPath ?: ""
-                if (customImageUri != null) {
-                    runCatching {
-                        context.contentResolver.openInputStream(customImageUri)?.use { stream ->
-                            val raw = BitmapFactory.decodeStream(stream)
-                            if (raw != null) {
-                                val size = 288
-                                val scaled = Bitmap.createScaledBitmap(raw, size, size, true)
-                                FileOutputStream(destFile).use { out ->
-                                    scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
-                                }
-                                if (scaled !== raw) scaled.recycle()
-                                raw.recycle()
-                                customPath = destFile.absolutePath
-                            }
-                        }
-                    }
-                }
-                val styleStr = styleOverride?.name ?: ""
-                if (styleStr.isBlank() && customPath.isBlank()) {
-                    iconOverrideDao.deleteOverride(item.packageName)
-                } else {
-                    iconOverrideDao.upsertOverride(
-                        IconOverrideEntity(
-                            packageName = item.packageName,
-                            style = styleStr,
-                            customPath = customPath
-                        )
-                    )
-                }
-            }
-
-            iconEngine.invalidatePackage(item.packageName)
+            iconEngine.saveCustomAppIcon(
+                packageName = item.packageName,
+                styleOverride = styleOverride,
+                customImageUri = customImageUri,
+                resetToDefault = resetToDefault
+            )
             val appInfo = _installedApps.value.find { it.packageName == item.packageName }
             val freshBmp = iconEngine.getRenderedIcon(
                 packageName = item.packageName,
@@ -760,19 +725,23 @@ class LauncherViewModel(
                 }
 
                 // Moving across pages: insert onto target page at target's slot and compute clean coordinates
-                val targetMovable = all
-                    .filter {
-                        !it.isDock &&
-                            it.pageIndex == liveTarget.pageIndex &&
-                            it.type != "WIDGET" &&
-                            (it.type == "FOLDER" || it.parentFolderId == null)
-                    }
+                val rows = snapshot.value.gridRows.coerceIn(4, 8)
+                val allOnTargetPage = all.filter {
+                    !it.isDock &&
+                        it.pageIndex == liveTarget.pageIndex &&
+                        it.id != liveSource.id &&
+                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                }
+                val targetMovable = allOnTargetPage
+                    .filter { it.type != "WIDGET" }
                     .sortedWith(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }, { it.id }))
                     .toMutableList()
 
                 val existingSlots = targetMovable.map { it.cellX to it.cellY }.toMutableList()
-                val lastSlot = existingSlots.lastOrNull() ?: (0 to -1)
-                val nextSlot = if (lastSlot.first + 1 >= cols) 0 to (lastSlot.second + 1) else (lastSlot.first + 1) to lastSlot.second
+                val nextSlot = GridLayoutEngine.findFirstFreeSlot(allOnTargetPage, cols, rows) ?: run {
+                    val lastSlot = existingSlots.lastOrNull() ?: (0 to -1)
+                    if (lastSlot.first + 1 >= cols) 0 to (lastSlot.second + 1) else (lastSlot.first + 1) to lastSlot.second
+                }
                 existingSlots.add(nextSlot)
 
                 val tgtIdx = targetMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
