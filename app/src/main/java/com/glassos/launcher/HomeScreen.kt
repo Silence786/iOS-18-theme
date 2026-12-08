@@ -100,6 +100,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -155,7 +156,10 @@ import com.glassos.overlay.DynamicIslandPill
 import com.glassos.overlay.LockScreenActivity
 import com.glassos.util.Haptics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
+import com.glassos.util.launchGlassActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -501,39 +505,20 @@ fun HomeScreen(
         rememberUpdatedState(0f)
     }
 
-    // Drag & Drop State (works smoothly on both Normal Long-Press+Move AND Edit Mode)
+    // Drag & Drop State (position lives inside MutableState read only in graphicsLayer + throttled snapshotFlow -> zero per-frame grid recomposition!)
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableFloatStateOf(1080f) }
     var draggingItem by remember { mutableStateOf<HomeItemEntity?>(null) }
-    var dragFingerPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    val dragFingerPosState = remember { mutableStateOf(Offset.Zero) }
     val itemBoundsMap = remember { mutableStateMapOf<Long, Rect>() }
     val pageGridMetricsMap = remember { mutableStateMapOf<Int, Triple<Rect, Float, Float>>() }
 
     val activePageIndex = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
     val activePageItems = gridItemsByPage[activePageIndex].orEmpty()
 
-    // Edge page flipping while dragging an app near left or right screen edges
+    val gridCols = snapshot.gridColumns.coerceIn(3, 6)
+    val gridRows = snapshot.gridRows.coerceIn(4, 8)
     val edgeThresholdPx = with(density) { 42.dp.toPx() }
-    val edgeDirection = remember(draggingItem, dragFingerPosInRoot, rootOrigin, rootWidthPx) {
-        if (draggingItem == null || rootWidthPx <= 0f) 0 else {
-            val localX = dragFingerPosInRoot.x - rootOrigin.x
-            when {
-                localX < edgeThresholdPx -> -1
-                localX > rootWidthPx - edgeThresholdPx -> 1
-                else -> 0
-            }
-        }
-    }
-    LaunchedEffect(edgeDirection, draggingItem?.id, pagerState.currentPage) {
-        if (edgeDirection != 0 && draggingItem != null) {
-            delay(460L)
-            val targetPage = (pagerState.currentPage + edgeDirection).coerceIn(0, visiblePages.size - 1)
-            if (targetPage != pagerState.currentPage) {
-                Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
-                pagerState.animateScrollToPage(targetPage)
-            }
-        }
-    }
 
     fun findDropTarget(dragged: HomeItemEntity, posInRoot: Offset): DragDropHit? {
         val pageNum = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
@@ -573,14 +558,6 @@ fun HomeScreen(
         return null
     }
 
-    val currentDropHit = remember(draggingItem, dragFingerPosInRoot, activePageItems, dockItems, pagerState.currentPage) {
-        val d = draggingItem ?: return@remember null
-        findDropTarget(d, dragFingerPosInRoot)
-    }
-
-    val gridCols = snapshot.gridColumns.coerceIn(3, 6)
-    val gridRows = snapshot.gridRows.coerceIn(4, 8)
-
     fun computeEmptyCell(posInRoot: Offset): Pair<Int, Int>? {
         val curPage = pagerState.currentPage
         if (curPage >= visiblePages.size) return null
@@ -600,24 +577,54 @@ fun HomeScreen(
         return if (widgetBlocked) null else (targetCol to targetRow)
     }
 
-    val hoveredEmptyCell: Pair<Int, Int>? = remember(
-        draggingItem,
-        dragFingerPosInRoot,
-        currentDropHit,
-        activePageIndex,
-        activePageItems,
-        gridCols,
-        gridRows,
-        pagerState.currentPage,
-        visiblePages.size
-    ) {
-        if (draggingItem == null || currentDropHit != null) return@remember null
-        computeEmptyCell(dragFingerPosInRoot)
+    var edgeDirection by remember { mutableIntStateOf(0) }
+    var currentDropHit by remember { mutableStateOf<DragDropHit?>(null) }
+    var hoveredEmptyCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    LaunchedEffect(draggingItem?.id, pagerState.currentPage, gridCols, gridRows) {
+        val dragged = draggingItem
+        if (dragged == null) {
+            edgeDirection = 0
+            currentDropHit = null
+            hoveredEmptyCell = null
+            return@LaunchedEffect
+        }
+        snapshotFlow { dragFingerPosState.value }
+            .distinctUntilChanged { a, b ->
+                abs(a.x - b.x) < 4f && abs(a.y - b.y) < 4f
+            }
+            .collect { pos ->
+                val localX = pos.x - rootOrigin.x
+                val nextEdge = if (rootWidthPx <= 0f) 0 else when {
+                    localX < edgeThresholdPx -> -1
+                    localX > rootWidthPx - edgeThresholdPx -> 1
+                    else -> 0
+                }
+                if (edgeDirection != nextEdge) edgeDirection = nextEdge
+
+                val hit = findDropTarget(dragged, pos)
+                if (currentDropHit != hit) currentDropHit = hit
+
+                val empty = if (hit == null) computeEmptyCell(pos) else null
+                if (hoveredEmptyCell != empty) hoveredEmptyCell = empty
+                delay(16L)
+            }
+    }
+
+    LaunchedEffect(edgeDirection, draggingItem?.id, pagerState.currentPage) {
+        if (edgeDirection != 0 && draggingItem != null) {
+            delay(420L)
+            val targetPage = (pagerState.currentPage + edgeDirection).coerceIn(0, visiblePages.size - 1)
+            if (targetPage != pagerState.currentPage) {
+                Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                pagerState.animateScrollToPage(targetPage)
+            }
+        }
     }
 
     fun commitActiveDrop() {
         val d = draggingItem ?: return
-        val dropPos = dragFingerPosInRoot
+        val dropPos = dragFingerPosState.value
         val curPagerIdx = pagerState.currentPage
         val targetPageNum = visiblePages.getOrNull(curPagerIdx)?.pageIndex ?: d.pageIndex
         val hit = findDropTarget(d, dropPos)
@@ -674,7 +681,7 @@ fun HomeScreen(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val active = event.changes.firstOrNull { it.pressed }
                         if (active != null) {
-                            dragFingerPosInRoot = rootOrigin + active.position
+                            dragFingerPosState.value = rootOrigin + active.position
                             active.consume()
                         } else {
                             latestCommitDrop()
@@ -747,10 +754,9 @@ fun HomeScreen(
                             onAddWidget = { onSetWidgetGalleryOpen(true) },
                             onOpenCustomize = { onSetShowCustomizeSheet(true) },
                             onOpenWalls = {
-                                context.startActivity(
+                                context.launchGlassActivity(
                                     Intent(context, MainActivity::class.java).apply {
                                         putExtra("route", "wallpapers")
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
                                 )
                             },
@@ -849,13 +855,12 @@ fun HomeScreen(
                                 isLockedMode = false,
                                 onOpenControlCenter = onOpenControlCenter,
                                 onOpenLockScreen = {
-                                    context.startActivity(Intent(context, LockScreenActivity::class.java))
+                                    context.launchGlassActivity(Intent(context, LockScreenActivity::class.java))
                                 },
                                 onOpenSettings = {
-                                    context.startActivity(
+                                    context.launchGlassActivity(
                                         Intent(context, MainActivity::class.java).apply {
                                             putExtra("route", "settings")
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         }
                                     )
                                 }
@@ -1014,7 +1019,7 @@ fun HomeScreen(
 
                 HorizontalPager(
                     state = pagerState,
-                    beyondViewportPageCount = 2,
+                    beyondViewportPageCount = 1,
                     userScrollEnabled = draggingItem == null && !isCornerResizing,
                     modifier = Modifier
                         .weight(1f)
@@ -1106,8 +1111,9 @@ fun HomeScreen(
                                         }
                                 ) {
                                     // Highlight hovered empty cell anywhere on the full-height page
-                                    if (draggingItem != null && pageNumber == activePageIndex && hoveredEmptyCell != null) {
-                                        val (hx, hy) = hoveredEmptyCell
+                                    val activeEmptyCell = hoveredEmptyCell
+                                    if (draggingItem != null && pageNumber == activePageIndex && activeEmptyCell != null) {
+                                        val (hx, hy) = activeEmptyCell
                                         Box(
                                             modifier = Modifier
                                                 .offset(
@@ -1240,8 +1246,8 @@ fun HomeScreen(
                                                                         onDragStart = { dragged, startPos ->
                                                                             onSetResizingFolderItemId(null)
                                                                             onSetQuickActionItem(null)
+                                                                            dragFingerPosState.value = startPos
                                                                             draggingItem = dragged
-                                                                            dragFingerPosInRoot = startPos
                                                                         },
                                                                         onDragMove = { _ -> },
                                                                         onDragEnd = { commitActiveDrop() },
@@ -1342,8 +1348,8 @@ fun HomeScreen(
                                                                         onLongPressOnly = { onSetQuickActionItem(item) },
                                                                         onDragStart = { dragged, startPos ->
                                                                             onSetQuickActionItem(null)
+                                                                            dragFingerPosState.value = startPos
                                                                             draggingItem = dragged
-                                                                            dragFingerPosInRoot = startPos
                                                                         },
                                                                         onDragMove = { _ -> },
                                                                         onDragEnd = { commitActiveDrop() },
@@ -1495,8 +1501,8 @@ fun HomeScreen(
                     onChildTouchStateChanged = { touchGuard.isChildPressed = it },
                     onItemDragStart = { dragged, startPos ->
                         onSetQuickActionItem(null)
+                        dragFingerPosState.value = startPos
                         draggingItem = dragged
-                        dragFingerPosInRoot = startPos
                     },
                     onItemDragMove = { _ -> },
                     onItemDragEnd = { commitActiveDrop() },
@@ -1562,8 +1568,9 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = dragFingerPosInRoot.x - rootOrigin.x - iconHalfPx
-                        translationY = dragFingerPosInRoot.y - rootOrigin.y - iconHalfPx
+                        val fingerPos = dragFingerPosState.value
+                        translationX = fingerPos.x - rootOrigin.x - iconHalfPx
+                        translationY = fingerPos.y - rootOrigin.y - iconHalfPx
                         scaleX = 1.18f
                         scaleY = 1.18f
                         alpha = 0.96f
@@ -1780,10 +1787,9 @@ fun HomeScreen(
                 },
                 onOpenFullStudio = {
                     onSetShowCustomizeSheet(false)
-                    context.startActivity(
+                    context.launchGlassActivity(
                         Intent(context, MainActivity::class.java).apply {
                             putExtra("route", "icons")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                     )
                 },

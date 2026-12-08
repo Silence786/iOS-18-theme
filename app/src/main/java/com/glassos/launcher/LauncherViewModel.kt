@@ -30,7 +30,11 @@ import com.glassos.icons.IconEngine
 import com.glassos.icons.ShortcutPinner
 import com.glassos.util.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -388,8 +392,11 @@ class LauncherViewModel(
         homeDao.insertItems(initialItems)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val iconDispatcher = Dispatchers.IO.limitedParallelism(4)
+
     private suspend fun regenerateIconsProgressively(apps: List<InstalledApp>, snap: ThemeSnapshot) {
-        withContext(Dispatchers.IO) {
+        withContext(iconDispatcher) {
             if (apps.isEmpty()) return@withContext
             val priorityPkgs = homeItems.value
                 .filter { it.isDock || it.pageIndex == 0 }
@@ -398,19 +405,32 @@ class LauncherViewModel(
             val ordered = apps.sortedByDescending { priorityPkgs.contains(it.packageName) }
 
             val working = _iconBitmaps.value.toMutableMap()
-            var countInChunk = 0
-            for (app in ordered) {
-                val bmp = iconEngine.getRenderedIcon(app.packageName, app.className, app.userHandle, snap, app.label)
-                if (bmp != null) {
-                    working["${app.packageName}/${app.className}"] = bmp
+            ordered.chunked(12).forEach { chunk ->
+                val rendered = coroutineScope {
+                    chunk.map { app ->
+                        async {
+                            val bmp = iconEngine.getRenderedIcon(
+                                app.packageName,
+                                app.className,
+                                app.userHandle,
+                                snap,
+                                app.label
+                            )
+                            if (bmp != null) "${app.packageName}/${app.className}" to bmp else null
+                        }
+                    }.awaitAll()
                 }
-                countInChunk++
-                if (countInChunk >= 16) {
+                var changed = false
+                rendered.forEach { pair ->
+                    if (pair != null && working[pair.first] !== pair.second) {
+                        working[pair.first] = pair.second
+                        changed = true
+                    }
+                }
+                if (changed) {
                     _iconBitmaps.value = working.toMap()
-                    countInChunk = 0
                 }
             }
-            _iconBitmaps.value = working.toMap()
         }
     }
 
@@ -476,34 +496,39 @@ class LauncherViewModel(
         packageName: String,
         className: String,
         userHandle: UserHandle = Process.myUserHandle(),
-        sourceBounds: android.graphics.Rect? = null
+        sourceBounds: android.graphics.Rect? = null,
+        hostView: android.view.View? = null
     ) {
         val optsBundle = runCatching {
             val animStyle = snapshot.value.appAnimStyle
-            val viewForAnim = android.view.View(context)
+            val attachedHost = hostView?.takeIf { it.isAttachedToWindow }
             val opts = when {
                 animStyle == com.glassos.glass.AppAnimStyle.FADE ->
-                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
-                animStyle == com.glassos.glass.AppAnimStyle.SLIDE ->
-                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.slide_in_left, android.R.anim.slide_out_right)
-                sourceBounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
-                    android.app.ActivityOptions.makeClipRevealAnimation(
-                        viewForAnim,
-                        sourceBounds.left,
-                        sourceBounds.top,
-                        sourceBounds.width().coerceAtLeast(48),
-                        sourceBounds.height().coerceAtLeast(48)
+                    android.app.ActivityOptions.makeCustomAnimation(
+                        context,
+                        com.example.R.anim.ios_app_open_enter,
+                        com.example.R.anim.ios_app_open_exit
                     )
-                sourceBounds != null ->
-                    android.app.ActivityOptions.makeScaleUpAnimation(
-                        viewForAnim,
+                animStyle == com.glassos.glass.AppAnimStyle.SLIDE ->
+                    android.app.ActivityOptions.makeCustomAnimation(
+                        context,
+                        android.R.anim.slide_in_left,
+                        android.R.anim.slide_out_right
+                    )
+                attachedHost != null && sourceBounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
+                    android.app.ActivityOptions.makeClipRevealAnimation(
+                        attachedHost,
                         sourceBounds.left,
                         sourceBounds.top,
                         sourceBounds.width().coerceAtLeast(48),
                         sourceBounds.height().coerceAtLeast(48)
                     )
                 else ->
-                    android.app.ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
+                    android.app.ActivityOptions.makeCustomAnimation(
+                        context,
+                        com.example.R.anim.ios_app_open_enter,
+                        com.example.R.anim.ios_app_open_exit
+                    )
             }
             opts.toBundle()
         }.getOrNull()

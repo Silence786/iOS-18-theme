@@ -287,8 +287,8 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             }
         }
         val params = WindowManager.LayoutParams(
-            (88f * density).toInt(),
-            (250f * density).toInt(),
+            (242f * density).toInt(),
+            (278f * density).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -296,7 +296,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            y = -(54f * density).toInt()
+            y = -(36f * density).toInt()
         }
         runCatching {
             windowManager?.addView(compose, params)

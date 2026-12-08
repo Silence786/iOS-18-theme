@@ -128,35 +128,36 @@ fun Modifier.liquidGlass(
     val isSolidFallback = snapshot.reduceTransparency || preset == GlassPreset.SOLID
 
     val resolvedTintColor = when {
-        isSolidFallback -> if (isDark) Color(0xFF0E0E12) else Color(0xFF1E1F24)
-        preset == GlassPreset.DARK_SMOKE -> Color(0xFF070709)
+        isSolidFallback -> if (isDark) Color(0xFF0D0E13) else Color(0xFF1D1E25)
+        preset == GlassPreset.DARK_SMOKE -> Color(0xFF06070A)
         preset == GlassPreset.TINTED -> accentTint ?: snapshot.effectiveAccentColor()
-        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF111216) else Color(0xFF22242B)
-        else -> if (isDark) Color(0xFF0D0E12) else Color(0xFF1C1D24)
+        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF101218) else Color(0xFF21232B)
+        else -> if (isDark) Color(0xFF0E1016) else Color(0xFF1B1D24)
     }
 
     val effectiveAlpha = when {
         isSolidFallback -> 0.96f
-        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.65f + 0.14f).coerceIn(0.18f, 0.42f)
-        preset == GlassPreset.FROSTED -> (snapshot.tintOpacity * 1.35f + tintLevel.tintAlpha * 0.55f).coerceIn(0.32f, 0.78f)
-        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.45f + 0.25f).coerceIn(0.45f, 0.84f)
-        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 1.15f + 0.12f).coerceIn(0.24f, 0.62f)
-        else -> ((snapshot.tintOpacity + tintLevel.tintAlpha) * 0.65f + 0.14f).coerceIn(0.26f, 0.76f)
+        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.68f + 0.24f).coerceIn(0.28f, 0.56f)
+        preset == GlassPreset.FROSTED -> (snapshot.tintOpacity * 1.35f + tintLevel.tintAlpha * 0.62f).coerceIn(0.48f, 0.86f)
+        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.45f + 0.36f).coerceIn(0.58f, 0.90f)
+        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 1.15f + 0.24f).coerceIn(0.36f, 0.74f)
+        else -> ((snapshot.tintOpacity + tintLevel.tintAlpha) * 0.72f + 0.20f).coerceIn(0.38f, 0.86f)
     } * if (snapshot.increaseContrast) 1.25f else 1f
 
     val rimWidthDp = (snapshot.rimThicknessDp * if (snapshot.increaseContrast) 1.4f else 1f).dp
-    val rimAlpha = if (isSolidFallback) 0.25f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
+    val rimAlpha = if (isSolidFallback) 0.30f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
 
     val outerShadowElevation = if (snapshot.outerShadowStrength > 0.02f) {
         (snapshot.outerShadowStrength * 14f).dp
     } else 0.dp
 
-    val topGlossAlpha = if (isSolidFallback) 0.06f else (0.14f * snapshot.specularRimIntensity).coerceIn(0.04f, 0.24f)
-    val baseAlpha = effectiveAlpha.coerceIn(0.16f, 0.96f)
+    val topGlossAlpha = if (isSolidFallback) 0.08f else (0.14f * snapshot.specularRimIntensity).coerceIn(0.05f, 0.24f)
+    val baseAlpha = effectiveAlpha.coerceIn(0.28f, 0.96f)
 
-    val cachedNoiseBrush = remember(engine, snapshot.grainAmount, useLiveBlur, quality) {
+    val cachedNoiseBrush = remember(engine, snapshot.grainAmount, useLiveBlur, quality, tintLevel) {
         if (snapshot.grainAmount > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur
+            engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur &&
+            tintLevel.ordinal >= GlassTintLevel.REGULAR.ordinal
         ) {
             runCatching {
                 val noiseShader = engine.obtainNoiseShader()

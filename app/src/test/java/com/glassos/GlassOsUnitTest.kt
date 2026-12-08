@@ -273,11 +273,45 @@ class GlassOsUnitTest {
             currentVol = 8,
             maxVol = 15,
             direction = 1,
-            nowMs = 1000L
+            nowMs = 1000L,
+            channel = com.glassos.overlay.VolumeStreamChannel.MEDIA
         )
         assertTrue(mid.visible)
         assertEquals(0, mid.edgeBump)
         assertEquals(8f / 15f, mid.fraction, 0.001f)
+        assertEquals(4, mid.channels.size)
+
+        val ringStep = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = 5,
+            maxVol = 7,
+            direction = 1,
+            nowMs = 1500L,
+            channel = com.glassos.overlay.VolumeStreamChannel.RING,
+            previous = mid
+        )
+        assertEquals(com.glassos.overlay.VolumeStreamChannel.RING, ringStep.activeChannel)
+        assertEquals(5, ringStep.levelOf(com.glassos.overlay.VolumeStreamChannel.RING).volume)
+        assertEquals(8, ringStep.levelOf(com.glassos.overlay.VolumeStreamChannel.MEDIA).volume)
+
+        val alarmStep = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = 6,
+            maxVol = 7,
+            direction = 1,
+            nowMs = 1750L,
+            channel = com.glassos.overlay.VolumeStreamChannel.ALARM,
+            previous = ringStep
+        )
+        assertEquals(6, alarmStep.levelOf(com.glassos.overlay.VolumeStreamChannel.ALARM).volume)
+
+        val notifStep = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
+            currentVol = 3,
+            maxVol = 7,
+            direction = -1,
+            nowMs = 1900L,
+            channel = com.glassos.overlay.VolumeStreamChannel.NOTIFICATION,
+            previous = alarmStep
+        )
+        assertEquals(3, notifStep.levelOf(com.glassos.overlay.VolumeStreamChannel.NOTIFICATION).volume)
 
         val topBump = com.glassos.overlay.LiquidGlassVolumeHudState.computeStep(
             currentVol = 20,
@@ -302,5 +336,6 @@ class GlassOsUnitTest {
         val defaults = ThemeSnapshot()
         assertTrue(defaults.hideStatusBar)
         assertTrue(defaults.liquidVolumeHudEnabled)
+        assertEquals(120, defaults.targetFps)
     }
 }

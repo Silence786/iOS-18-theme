@@ -57,6 +57,8 @@ import com.glassos.overlay.LiquidGlassVolumeBarOverlay
 import com.glassos.overlay.LiquidGlassVolumeHudState
 import com.glassos.overlay.NotificationShadeOverlay
 import com.glassos.overlay.OverlayService
+import com.glassos.util.Perf
+import com.glassos.util.launchGlassActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -64,11 +66,14 @@ class LauncherActivity : AppCompatActivity() {
 
     private lateinit var viewModel: LauncherViewModel
     private val isLaunchingApp = mutableStateOf(false)
+    private val isReturningFromApp = mutableStateOf(false)
+    private var leftToExternalScreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        Perf.requestPeakRefreshRate(window)
 
         val app = application as GlassApp
         val c = app.container
@@ -123,9 +128,11 @@ class LauncherActivity : AppCompatActivity() {
             LifecycleResumeEffect(Unit) {
                 isLaunchingApp.value = false
                 LiquidGlassVolumeHudState.isInAppHostActive = true
+                Perf.startWindowFrameTracking()
                 c.permissionManager.refresh()
                 onPauseOrDispose {
                     LiquidGlassVolumeHudState.isInAppHostActive = false
+                    Perf.stopWindowFrameTracking()
                 }
             }
 
@@ -179,44 +186,76 @@ class LauncherActivity : AppCompatActivity() {
             GlassThemeProvider(snapshot = snapshot, engine = c.glassEngine) {
                 val overlayActive = isControlCenterOpen || isShadeOpen || quickActionItem != null
                 val launchAnim by isLaunchingApp
+                val returnAnim by isReturningFromApp
                 val homeScale by animateFloatAsState(
                     targetValue = when {
-                        launchAnim -> 0.90f
-                        isControlCenterOpen || isShadeOpen -> 0.93f
-                        quickActionItem != null -> 0.95f
+                        launchAnim -> 0.93f
+                        returnAnim -> 1.035f
+                        isControlCenterOpen || isShadeOpen -> 0.94f
+                        quickActionItem != null -> 0.96f
                         else -> 1f
                     },
                     animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
                     label = "home_scale"
                 )
-                val homeBlurDp by animateDpAsState(
-                    targetValue = if (overlayActive && !snapshot.reduceTransparency) 34.dp else 0.dp,
-                    animationSpec = tween(220),
-                    label = "home_blur"
+                val overlayScrimAlpha by animateFloatAsState(
+                    targetValue = when {
+                        isControlCenterOpen || isShadeOpen -> 0.95f
+                        quickActionItem != null -> 0.86f
+                        else -> 0f
+                    },
+                    animationSpec = tween(if (snapshot.reduceMotion) 80 else 190),
+                    label = "overlay_blur_alpha"
+                )
+                val homeContentAlpha by animateFloatAsState(
+                    targetValue = if (launchAnim) 0.78f else 1f,
+                    animationSpec = tween(140),
+                    label = "home_content_alpha"
                 )
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Wallpaper Layer + Home Screen (zooms & blurs smoothly when Control Center / Shade opens)
+                LaunchedEffect(returnAnim) {
+                    if (returnAnim) {
+                        delay(110L)
+                        isReturningFromApp.value = false
+                    }
+                }
+
+                // Opaque Obsidian base + full-bleed 1.0x scale wallpaper outside homeModifier so
+                // scaling Home / opening Control Center / launching apps NEVER reveals the stock launcher underneath!
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF050507))
+                ) {
+                    BlurredBackdropLayer(
+                        heavyBlur = false,
+                        scrimAlpha = 0.08f,
+                        extraBlurDp = 0.dp
+                    )
+
+                    if (overlayScrimAlpha > 0.01f && !snapshot.reduceTransparency) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = overlayScrimAlpha }
+                        ) {
+                            BlurredBackdropLayer(
+                                heavyBlur = true,
+                                scrimAlpha = 0.34f,
+                                extraBlurDp = 24.dp
+                            )
+                        }
+                    }
+
                     val homeModifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = homeScale
                             scaleY = homeScale
-                            alpha = if (launchAnim) 0.72f else 1f
-                        }
-                        .let { mod ->
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && homeBlurDp > 0.dp) {
-                                mod.blur(homeBlurDp)
-                            } else mod
+                            alpha = homeContentAlpha
                         }
 
                     Box(modifier = homeModifier) {
-                        BlurredBackdropLayer(
-                            heavyBlur = false,
-                            scrimAlpha = 0.08f,
-                            extraBlurDp = 0.dp
-                        )
-
                         HomeScreen(
                             pages = pages,
                             homeItems = homeItems,
@@ -243,36 +282,47 @@ class LauncherActivity : AppCompatActivity() {
                             onNotesChange = { c.settingsStore.updateNotesWidget(it) },
                             onLaunchApp = { appInfo, rect ->
                                 if (appInfo.packageName == packageName) {
-                                    startActivity(
+                                    launchGlassActivity(
                                         Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
                                             putExtra("from_home", true)
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                         }
                                     )
                                 } else {
                                     scope.launch {
                                         isLaunchingApp.value = true
-                                        delay(90L)
-                                        viewModel.launchApp(appInfo.packageName, appInfo.className, appInfo.userHandle, rect)
-                                        delay(450L)
+                                        delay(75L)
+                                        viewModel.launchApp(
+                                            appInfo.packageName,
+                                            appInfo.className,
+                                            appInfo.userHandle,
+                                            rect,
+                                            window.decorView
+                                        )
+                                        delay(380L)
                                         isLaunchingApp.value = false
                                     }
                                 }
                             },
                             onLaunchHomeItem = { item, rect ->
                                 if (item.packageName == packageName) {
-                                    startActivity(
+                                    launchGlassActivity(
                                         Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
                                             putExtra("from_home", true)
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                         }
                                     )
                                 } else {
                                     scope.launch {
                                         isLaunchingApp.value = true
-                                        delay(90L)
-                                        viewModel.launchApp(item.packageName, item.className, sourceBounds = rect)
-                                        delay(450L)
+                                        delay(75L)
+                                        viewModel.launchApp(
+                                            item.packageName,
+                                            item.className,
+                                            sourceBounds = rect,
+                                            hostView = window.decorView
+                                        )
+                                        delay(380L)
                                         isLaunchingApp.value = false
                                     }
                                 }
@@ -373,14 +423,14 @@ class LauncherActivity : AppCompatActivity() {
                                     if (folderEntity != null) {
                                         viewModel.openFolder(folderEntity.id)
                                     } else if (qaItem.packageName == packageName) {
-                                        startActivity(
+                                        launchGlassActivity(
                                             Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
                                                 putExtra("from_home", true)
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                             }
                                         )
                                     } else {
-                                        viewModel.launchApp(qaItem.packageName, qaItem.className)
+                                        viewModel.launchApp(qaItem.packageName, qaItem.className, hostView = window.decorView)
                                     }
                                 },
                                 onLaunchShortcut = { sc ->
@@ -509,6 +559,10 @@ class LauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isLaunchingApp.value = false
+        if (leftToExternalScreen) {
+            leftToExternalScreen = false
+            isReturningFromApp.value = true
+        }
     }
 
     override fun onStart() {
@@ -518,6 +572,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        leftToExternalScreen = true
         runCatching { viewModel.appWidgetHost.stopListening() }
     }
 }

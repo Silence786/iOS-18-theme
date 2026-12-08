@@ -93,6 +93,8 @@ import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
 import com.glassos.util.Haptics
+import com.glassos.util.Perf
+import com.glassos.util.applyGlassCloseTransition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -115,6 +117,7 @@ class LockScreenActivity : AppCompatActivity() {
         }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        Perf.requestPeakRefreshRate(window)
 
         val app = application as GlassApp
         val c = app.container
@@ -649,5 +652,10 @@ class LockScreenActivity : AppCompatActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun finish() {
+        super.finish()
+        applyGlassCloseTransition()
     }
 }

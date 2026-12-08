@@ -94,7 +94,8 @@ fun Dock(
                 .height(computedDockHeight)
                 .liquidGlass(
                     cornerRadius = GlassRadii.dock,
-                    tintLevel = GlassTintLevel.REGULAR
+                    tintLevel = GlassTintLevel.THICK,
+                    useLiveBlur = false
                 )
                 .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -127,7 +128,6 @@ fun Dock(
                     Box(
                         modifier = Modifier
                             .size(targetIconDp + 4.dp)
-                            .scale(scale)
                             .glassPressScale()
                             .onGloballyPositioned { coords ->
                                 rootRect = coords.boundsInRoot()
@@ -159,6 +159,8 @@ fun Dock(
                             )
                             .graphicsLayer {
                                 alpha = if (isBeingDragged) 0.18f else 1f
+                                scaleX = scale
+                                scaleY = scale
                             }
                             .let { mod ->
                                 if (isHovered) {

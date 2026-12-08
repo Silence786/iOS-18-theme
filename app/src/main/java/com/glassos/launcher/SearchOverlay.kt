@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.glassos.MainActivity
+import com.glassos.util.launchGlassActivity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -270,10 +271,9 @@ fun SearchOverlay(
                             .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
                             .clickable {
                                 onAddRecentSearch(query)
-                                context.startActivity(
+                                context.launchGlassActivity(
                                     Intent(context, MainActivity::class.java).apply {
                                         putExtra("route", route)
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
                                 )
                                 onDismiss()

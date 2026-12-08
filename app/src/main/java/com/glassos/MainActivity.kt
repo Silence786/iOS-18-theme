@@ -85,6 +85,9 @@ import com.glassos.overlay.OverlayService
 import com.glassos.settings.SettingsCategory
 import com.glassos.settings.SettingsScreen
 import com.glassos.settings.SettingsViewModel
+import com.glassos.util.Perf
+import com.glassos.util.applyGlassCloseTransition
+import com.glassos.util.launchGlassActivity
 import com.glassos.wallpaper.WallpaperHubScreen
 
 class MainActivity : AppCompatActivity() {
@@ -92,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Perf.requestPeakRefreshRate(window)
 
         val app = application as GlassApp
         val c = app.container
@@ -161,9 +165,11 @@ class MainActivity : AppCompatActivity() {
 
             LifecycleResumeEffect(Unit) {
                 LiquidGlassVolumeHudState.isInAppHostActive = true
+                Perf.startWindowFrameTracking()
                 c.permissionManager.refresh()
                 onPauseOrDispose {
                     LiquidGlassVolumeHudState.isInAppHostActive = false
+                    Perf.stopWindowFrameTracking()
                 }
             }
 
@@ -271,7 +277,7 @@ class MainActivity : AppCompatActivity() {
                                             .glassPressScale()
                                             .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
                                             .clickable {
-                                                startActivity(Intent(this@MainActivity, LauncherActivity::class.java))
+                                                launchGlassActivity(Intent(this@MainActivity, LauncherActivity::class.java))
                                             }
                                             .testTag("launch_glass_home_button")
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -386,6 +392,11 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun finish() {
+        super.finish()
+        applyGlassCloseTransition()
     }
 }
 

@@ -62,11 +62,11 @@ enum class GlassTintLevel(
     val saturationBoost: Float,
     val brightnessShift: Float
 ) {
-    ULTRA_THIN(0.12f, 16f, 1.35f, 0.04f),
-    THIN(0.20f, 24f, 1.45f, 0.05f),
-    REGULAR(0.32f, 34f, 1.55f, 0.06f),
-    THICK(0.48f, 48f, 1.65f, 0.08f),
-    CHROME(0.62f, 60f, 1.85f, 0.10f)
+    ULTRA_THIN(0.22f, 16f, 1.35f, 0.04f),
+    THIN(0.34f, 24f, 1.45f, 0.05f),
+    REGULAR(0.48f, 34f, 1.55f, 0.06f),
+    THICK(0.66f, 48f, 1.65f, 0.08f),
+    CHROME(0.78f, 60f, 1.85f, 0.10f)
 }
 
 @Serializable
@@ -276,18 +276,18 @@ object GlassMotion {
 
     fun <T> snappy(reduceMotion: Boolean = false): SpringSpec<T> =
         if (reduceMotion) SpringSpec(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
-        else SpringSpec(dampingRatio = 0.85f, stiffness = 520f)
+        else SpringSpec(dampingRatio = 0.86f, stiffness = 640f)
 
     fun <T> smooth(reduceMotion: Boolean = false): SpringSpec<T> =
         if (reduceMotion) SpringSpec(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
-        else SpringSpec(dampingRatio = 0.92f, stiffness = 320f)
+        else SpringSpec(dampingRatio = 0.90f, stiffness = 400f)
 
     fun <T> bouncy(reduceMotion: Boolean = false): SpringSpec<T> =
         if (reduceMotion) SpringSpec(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
-        else SpringSpec(dampingRatio = 0.65f, stiffness = 400f)
+        else SpringSpec(dampingRatio = 0.68f, stiffness = 460f)
 
     fun <T> interactive(): SpringSpec<T> =
-        SpringSpec(dampingRatio = 0.88f, stiffness = 600f)
+        SpringSpec(dampingRatio = 0.90f, stiffness = 760f)
 
     fun <T> crossFadeTween() = tween<T>(durationMillis = REDUCE_MOTION_MS)
 }
@@ -410,7 +410,7 @@ data class ThemeSnapshot(
     // Performance & Experimental Flags
     val qualityLevel: QualityLevel = QualityLevel.ADAPTIVE,
     val maxLiveBlurPanels: Int = 6,
-    val targetFps: Int = 60,
+    val targetFps: Int = 120,
     val disableEffectsBelowBatteryPct: Int = 15,
     val showFpsOverlay: Boolean = false,
     val experimentalTouchRipple: Boolean = false,
