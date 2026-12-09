@@ -338,4 +338,104 @@ class GlassOsUnitTest {
         assertTrue(defaults.liquidVolumeHudEnabled)
         assertEquals(120, defaults.targetFps)
     }
+
+    @Test
+    fun vaultPinHasherValidatesFormatsAndVerifiesSaltedHashes() {
+        assertTrue(com.glassos.vault.VaultPinHasher.isValidPinFormat("0451"))
+        assertFalse(com.glassos.vault.VaultPinHasher.isValidPinFormat("123"))
+        assertFalse(com.glassos.vault.VaultPinHasher.isValidPinFormat("12345"))
+        assertFalse(com.glassos.vault.VaultPinHasher.isValidPinFormat("12ab"))
+
+        val salt1 = com.glassos.vault.VaultPinHasher.generateSaltHex()
+        val salt2 = com.glassos.vault.VaultPinHasher.generateSaltHex()
+        assertEquals(32, salt1.length)
+        assertNotEquals(salt1, salt2)
+
+        val hash1 = com.glassos.vault.VaultPinHasher.hashPin("2580", salt1)
+        val hash2 = com.glassos.vault.VaultPinHasher.hashPin("2580", salt2)
+        assertEquals(64, hash1.length)
+        assertNotEquals(hash1, hash2)
+
+        assertTrue(com.glassos.vault.VaultPinHasher.verifyPin("2580", salt1, hash1))
+        assertFalse(com.glassos.vault.VaultPinHasher.verifyPin("2581", salt1, hash1))
+        assertFalse(com.glassos.vault.VaultPinHasher.verifyPin("2580", "", hash1))
+        assertFalse(com.glassos.vault.VaultPinHasher.verifyPin("bad!", salt1, hash1))
+    }
+
+    @Test
+    fun vaultIndexSerializationPreservesMediaEntries() {
+        val index = com.glassos.vault.VaultIndex(
+            entries = listOf(
+                com.glassos.vault.VaultMediaEntry(
+                    id = "p-1",
+                    type = com.glassos.vault.VaultMediaType.PHOTO,
+                    displayName = "sunset.jpg",
+                    mimeType = "image/jpeg",
+                    fileName = "p-1.jpg",
+                    thumbFileName = "p-1_thumb.jpg",
+                    sizeBytes = 204_800L,
+                    durationMs = 0L,
+                    addedAtMs = 1_700_000_000_000L
+                ),
+                com.glassos.vault.VaultMediaEntry(
+                    id = "v-1",
+                    type = com.glassos.vault.VaultMediaType.VIDEO,
+                    displayName = "clip.mp4",
+                    mimeType = "video/mp4",
+                    fileName = "v-1.mp4",
+                    thumbFileName = "v-1_thumb.jpg",
+                    sizeBytes = 4_200_000L,
+                    durationMs = 15_400L,
+                    addedAtMs = 1_700_000_010_000L
+                ),
+                com.glassos.vault.VaultMediaEntry(
+                    id = "a-1",
+                    type = com.glassos.vault.VaultMediaType.AUDIO,
+                    displayName = "voice.mp3",
+                    mimeType = "audio/mpeg",
+                    fileName = "a-1.mp3",
+                    sizeBytes = 980_000L,
+                    durationMs = 62_000L,
+                    addedAtMs = 1_700_000_020_000L
+                )
+            )
+        )
+
+        val encoded = json.encodeToString(index)
+        val decoded = json.decodeFromString<com.glassos.vault.VaultIndex>(encoded)
+
+        assertEquals(3, decoded.entries.size)
+        assertEquals(com.glassos.vault.VaultMediaType.PHOTO, decoded.entries[0].type)
+        assertEquals("p-1_thumb.jpg", decoded.entries[0].thumbFileName)
+        assertEquals(com.glassos.vault.VaultMediaType.VIDEO, decoded.entries[1].type)
+        assertEquals(15_400L, decoded.entries[1].durationMs)
+        assertEquals(com.glassos.vault.VaultMediaType.AUDIO, decoded.entries[2].type)
+        assertEquals(62_000L, decoded.entries[2].durationMs)
+    }
+
+    @Test
+    fun dynamicIslandFocusTimerTicksAndResetsCleanly() {
+        com.glassos.overlay.DynamicIslandLiveState.selectPresetSeconds(60)
+        val initial = com.glassos.overlay.DynamicIslandLiveState.timer.value
+        assertEquals(60, initial.totalSeconds)
+        assertEquals(60, initial.remainingSeconds)
+        assertTrue(initial.running)
+        assertEquals("01:00", initial.formattedTime)
+
+        com.glassos.overlay.DynamicIslandLiveState.tickOneSecond()
+        val afterTick = com.glassos.overlay.DynamicIslandLiveState.timer.value
+        assertEquals(59, afterTick.remainingSeconds)
+        assertEquals("00:59", afterTick.formattedTime)
+        assertTrue(afterTick.progressFraction < 1f && afterTick.progressFraction > 0.9f)
+
+        com.glassos.overlay.DynamicIslandLiveState.toggleRunning()
+        assertFalse(com.glassos.overlay.DynamicIslandLiveState.timer.value.running)
+        com.glassos.overlay.DynamicIslandLiveState.tickOneSecond()
+        assertEquals(59, com.glassos.overlay.DynamicIslandLiveState.timer.value.remainingSeconds)
+
+        com.glassos.overlay.DynamicIslandLiveState.reset()
+        val reset = com.glassos.overlay.DynamicIslandLiveState.timer.value
+        assertEquals(60, reset.remainingSeconds)
+        assertFalse(reset.running)
+    }
 }

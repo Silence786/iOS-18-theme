@@ -11,6 +11,7 @@ import com.glassos.icons.IconEngine
 import com.glassos.icons.ShortcutPinner
 import com.glassos.theme.ThemeExporter
 import com.glassos.theme.ThemeRepository
+import com.glassos.vault.VaultRepository
 import com.glassos.wallpaper.WallpaperApplier
 import com.glassos.wallpaper.WallpaperNetwork
 import com.glassos.wallpaper.WallpaperRepository
@@ -18,6 +19,7 @@ import com.glassos.wallpaper.WallpaperRepository
 class GlassContainer(context: Context) {
     val settingsStore = SettingsStore(context)
     val glassEngine = GlassEngine(context)
+    val vaultRepository = VaultRepository(context)
 
     val database: GlassDatabase = Room.databaseBuilder(
         context,

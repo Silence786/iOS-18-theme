@@ -14,8 +14,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,16 +61,27 @@ import com.glassos.overlay.LiquidGlassVolumeBarOverlay
 import com.glassos.overlay.LiquidGlassVolumeHudState
 import com.glassos.overlay.NotificationShadeOverlay
 import com.glassos.overlay.OverlayService
+import com.glassos.overlay.StandByClockOverlay
 import com.glassos.util.Perf
 import com.glassos.util.launchGlassActivity
+import com.glassos.vault.LiquidGlassPinGate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private data class PendingLockedLaunch(
+    val packageName: String,
+    val className: String,
+    val label: String,
+    val userHandle: android.os.UserHandle = android.os.Process.myUserHandle(),
+    val rect: android.graphics.Rect? = null,
+    val openHubRoute: String? = null
+)
 
 class LauncherActivity : AppCompatActivity() {
 
     private lateinit var viewModel: LauncherViewModel
     private val isLaunchingApp = mutableStateOf(false)
-    private val isReturningFromApp = mutableStateOf(false)
+    private val returnTriggerId = mutableIntStateOf(0)
     private var leftToExternalScreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,6 +133,8 @@ class LauncherActivity : AppCompatActivity() {
             val scope = rememberCoroutineScope()
 
             var isControlCenterOpen by remember { mutableStateOf(false) }
+            var isStandByOpen by remember { mutableStateOf(false) }
+            var pendingLockedLaunch by remember { mutableStateOf<PendingLockedLaunch?>(null) }
 
             val roleLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
@@ -128,9 +145,13 @@ class LauncherActivity : AppCompatActivity() {
             LifecycleResumeEffect(Unit) {
                 isLaunchingApp.value = false
                 LiquidGlassVolumeHudState.isInAppHostActive = true
+                OverlayService.onInLauncherControlCenterRequested = {
+                    runOnUiThread { isControlCenterOpen = true }
+                }
                 Perf.startWindowFrameTracking()
                 c.permissionManager.refresh()
                 onPauseOrDispose {
+                    OverlayService.onInLauncherControlCenterRequested = null
                     LiquidGlassVolumeHudState.isInAppHostActive = false
                     Perf.stopWindowFrameTracking()
                 }
@@ -162,12 +183,14 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             BackHandler(
-                enabled = isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
+                enabled = isStandByOpen || pendingLockedLaunch != null || isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
                     isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen ||
                     quickActionItem != null || editingAppItem != null ||
                     resizingFolderItemId != null || editingFolderId != null || showCustomizeSheet
             ) {
                 when {
+                    isStandByOpen -> isStandByOpen = false
+                    pendingLockedLaunch != null -> pendingLockedLaunch = null
                     isControlCenterOpen -> isControlCenterOpen = false
                     editingFolderId != null -> viewModel.setEditingFolderId(null)
                     resizingFolderItemId != null -> viewModel.setResizingFolderItemId(null)
@@ -184,39 +207,93 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             GlassThemeProvider(snapshot = snapshot, engine = c.glassEngine) {
-                val overlayActive = isControlCenterOpen || isShadeOpen || quickActionItem != null
+                val overlayActive = isControlCenterOpen || isShadeOpen || isStandByOpen || quickActionItem != null || pendingLockedLaunch != null
                 val launchAnim by isLaunchingApp
-                val returnAnim by isReturningFromApp
-                val homeScale by animateFloatAsState(
-                    targetValue = when {
-                        launchAnim -> 0.93f
-                        returnAnim -> 1.035f
-                        isControlCenterOpen || isShadeOpen -> 0.94f
-                        quickActionItem != null -> 0.96f
-                        else -> 1f
-                    },
+                val returnTick by returnTriggerId
+                val returnScale = remember { Animatable(1f) }
+                val returnAlpha = remember { Animatable(1f) }
+
+                LaunchedEffect(returnTick) {
+                    if (returnTick > 0) {
+                        isLaunchingApp.value = false
+                        viewModel.setEditMode(false)
+                        if (!snapshot.reduceMotion) {
+                            returnScale.snapTo(0.88f)
+                            returnAlpha.snapTo(0.72f)
+                            launch {
+                                returnScale.animateTo(
+                                    1f,
+                                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                            returnAlpha.animateTo(1f, tween(210))
+                        } else {
+                            returnScale.snapTo(1f)
+                            returnAlpha.snapTo(1f)
+                        }
+                    }
+                }
+
+                val launchScale by animateFloatAsState(
+                    targetValue = if (launchAnim) 0.94f else 1f,
                     animationSpec = GlassMotion.smooth(snapshot.reduceMotion),
-                    label = "home_scale"
+                    label = "launch_scale"
                 )
-                val overlayScrimAlpha by animateFloatAsState(
-                    targetValue = when {
-                        isControlCenterOpen || isShadeOpen -> 0.95f
-                        quickActionItem != null -> 0.86f
-                        else -> 0f
-                    },
-                    animationSpec = tween(if (snapshot.reduceMotion) 80 else 190),
-                    label = "overlay_blur_alpha"
+                val homeBlurDp by animateDpAsState(
+                    targetValue = if (overlayActive && !snapshot.reduceTransparency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 28.dp else 0.dp,
+                    animationSpec = tween(if (snapshot.reduceMotion) 60 else 190),
+                    label = "home_overlay_blur"
                 )
-                val homeContentAlpha by animateFloatAsState(
-                    targetValue = if (launchAnim) 0.78f else 1f,
+                val launchAlpha by animateFloatAsState(
+                    targetValue = if (launchAnim) 0.80f else 1f,
                     animationSpec = tween(140),
-                    label = "home_content_alpha"
+                    label = "launch_alpha"
                 )
 
-                LaunchedEffect(returnAnim) {
-                    if (returnAnim) {
-                        delay(110L)
-                        isReturningFromApp.value = false
+                fun executeUnlockedLaunch(
+                    pkg: String,
+                    cls: String,
+                    userHandle: android.os.UserHandle,
+                    rect: android.graphics.Rect?,
+                    hubRoute: String? = null
+                ) {
+                    if (pkg == packageName || hubRoute != null) {
+                        launchGlassActivity(
+                            Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
+                                putExtra("from_home", true)
+                                if (hubRoute != null) putExtra("route", hubRoute)
+                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
+                    } else {
+                        scope.launch {
+                            isLaunchingApp.value = true
+                            delay(60L)
+                            viewModel.launchApp(pkg, cls, userHandle, rect, window.decorView)
+                            delay(340L)
+                            isLaunchingApp.value = false
+                        }
+                    }
+                }
+
+                fun launchWithAppLockCheck(
+                    pkg: String,
+                    cls: String,
+                    userHandle: android.os.UserHandle = android.os.Process.myUserHandle(),
+                    rect: android.graphics.Rect? = null
+                ) {
+                    val hasPin = c.settingsStore.hasVaultPin()
+                    if (hasPin && lockedApps.contains(pkg)) {
+                        val appLabel = installedApps.find { it.packageName == pkg }?.label ?: pkg
+                        pendingLockedLaunch = PendingLockedLaunch(
+                            packageName = pkg,
+                            className = cls,
+                            label = appLabel,
+                            userHandle = userHandle,
+                            rect = rect
+                        )
+                    } else {
+                        executeUnlockedLaunch(pkg, cls, userHandle, rect)
                     }
                 }
 
@@ -233,26 +310,18 @@ class LauncherActivity : AppCompatActivity() {
                         extraBlurDp = 0.dp
                     )
 
-                    if (overlayScrimAlpha > 0.01f && !snapshot.reduceTransparency) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = overlayScrimAlpha }
-                        ) {
-                            BlurredBackdropLayer(
-                                heavyBlur = true,
-                                scrimAlpha = 0.34f,
-                                extraBlurDp = 24.dp
-                            )
-                        }
-                    }
-
                     val homeModifier = Modifier
                         .fillMaxSize()
+                        .let { m ->
+                            if (homeBlurDp > 0.5.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                m.blur(homeBlurDp)
+                            } else m
+                        }
                         .graphicsLayer {
-                            scaleX = homeScale
-                            scaleY = homeScale
-                            alpha = homeContentAlpha
+                            val combinedScale = launchScale * returnScale.value
+                            scaleX = combinedScale
+                            scaleY = combinedScale
+                            alpha = (launchAlpha * returnAlpha.value).coerceIn(0f, 1f)
                         }
 
                     Box(modifier = homeModifier) {
@@ -281,51 +350,19 @@ class LauncherActivity : AppCompatActivity() {
                             recentSearches = recentSearches,
                             onNotesChange = { c.settingsStore.updateNotesWidget(it) },
                             onLaunchApp = { appInfo, rect ->
-                                if (appInfo.packageName == packageName) {
-                                    launchGlassActivity(
-                                        Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
-                                            putExtra("from_home", true)
-                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                        }
-                                    )
-                                } else {
-                                    scope.launch {
-                                        isLaunchingApp.value = true
-                                        delay(75L)
-                                        viewModel.launchApp(
-                                            appInfo.packageName,
-                                            appInfo.className,
-                                            appInfo.userHandle,
-                                            rect,
-                                            window.decorView
-                                        )
-                                        delay(380L)
-                                        isLaunchingApp.value = false
-                                    }
-                                }
+                                launchWithAppLockCheck(
+                                    pkg = appInfo.packageName,
+                                    cls = appInfo.className,
+                                    userHandle = appInfo.userHandle,
+                                    rect = rect
+                                )
                             },
                             onLaunchHomeItem = { item, rect ->
-                                if (item.packageName == packageName) {
-                                    launchGlassActivity(
-                                        Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
-                                            putExtra("from_home", true)
-                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                        }
-                                    )
-                                } else {
-                                    scope.launch {
-                                        isLaunchingApp.value = true
-                                        delay(75L)
-                                        viewModel.launchApp(
-                                            item.packageName,
-                                            item.className,
-                                            sourceBounds = rect,
-                                            hostView = window.decorView
-                                        )
-                                        delay(380L)
-                                        isLaunchingApp.value = false
-                                    }
-                                }
+                                launchWithAppLockCheck(
+                                    pkg = item.packageName,
+                                    cls = item.className,
+                                    rect = rect
+                                )
                             },
                             onRequestSetDefaultLauncher = {
                                 runCatching { roleLauncher.launch(c.permissionManager.buildDefaultLauncherIntent()) }
@@ -371,6 +408,10 @@ class LauncherActivity : AppCompatActivity() {
                                 isControlCenterOpen = true
                             },
                             onOpenNotificationShade = { viewModel.setNotificationShadeOpen(true) },
+                            onOpenStandBy = { isStandByOpen = true },
+                            onOpenVault = {
+                                executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
+                            },
                             onDoubleTapLock = {
                                 if (!GlassAccessibilityService.triggerLockScreen()) {
                                     Toast.makeText(
@@ -414,23 +455,18 @@ class LauncherActivity : AppCompatActivity() {
                                 displayLabel = label,
                                 iconBitmap = if (isFolder) null else iconBitmaps["${qaItem.packageName}/${qaItem.className}"],
                                 shortcuts = if (isFolder) emptyList() else viewModel.getAppShortcuts(qaItem.packageName),
-                                useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                                useInternalBlurBackdrop = true,
                                 folder = folderEntity,
                                 folderItems = folderItems,
                                 iconBitmaps = iconBitmaps,
+                                isAppLocked = lockedApps.contains(qaItem.packageName),
+                                isAppHidden = hiddenApps.contains(qaItem.packageName),
                                 onLaunchApp = {
                                     viewModel.setQuickActionItem(null)
                                     if (folderEntity != null) {
                                         viewModel.openFolder(folderEntity.id)
-                                    } else if (qaItem.packageName == packageName) {
-                                        launchGlassActivity(
-                                            Intent(this@LauncherActivity, com.glassos.MainActivity::class.java).apply {
-                                                putExtra("from_home", true)
-                                                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                            }
-                                        )
                                     } else {
-                                        viewModel.launchApp(qaItem.packageName, qaItem.className, hostView = window.decorView)
+                                        launchWithAppLockCheck(qaItem.packageName, qaItem.className)
                                     }
                                 },
                                 onLaunchShortcut = { sc ->
@@ -440,6 +476,28 @@ class LauncherActivity : AppCompatActivity() {
                                 onRenameAndEditIcon = {
                                     viewModel.setEditingAppItem(qaItem)
                                     viewModel.setQuickActionItem(null)
+                                },
+                                onToggleAppLock = {
+                                    viewModel.setQuickActionItem(null)
+                                    if (!c.settingsStore.hasVaultPin()) {
+                                        Toast.makeText(
+                                            this@LauncherActivity,
+                                            "Set a 4-digit Vault PIN in Privacy Vault first",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
+                                    } else {
+                                        c.settingsStore.toggleLockedApp(qaItem.packageName)
+                                    }
+                                },
+                                onToggleHideApp = {
+                                    viewModel.setQuickActionItem(null)
+                                    c.settingsStore.toggleHiddenApp(qaItem.packageName)
+                                    Toast.makeText(
+                                        this@LauncherActivity,
+                                        "$label moved to Hidden Vault",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                                 onCustomizeFolderResize = {
                                     viewModel.setResizingFolderItemId(qaItem.id)
@@ -496,8 +554,23 @@ class LauncherActivity : AppCompatActivity() {
                         ControlCenterOverlay(
                             activeTiles = ccTiles,
                             settingsStore = c.settingsStore,
-                            useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                            useInternalBlurBackdrop = true,
+                            onOpenStandBy = { isStandByOpen = true },
+                            onOpenVault = {
+                                executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
+                            },
                             onClose = { isControlCenterOpen = false }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = isStandByOpen,
+                        enter = fadeIn(tween(240)),
+                        exit = fadeOut(tween(180))
+                    ) {
+                        StandByClockOverlay(
+                            weatherState = weather,
+                            onClose = { isStandByOpen = false }
                         )
                     }
 
@@ -532,6 +605,36 @@ class LauncherActivity : AppCompatActivity() {
                         }
                     }
 
+                    // App Locker PIN Gate Overlay when tapping any locked app
+                    val lockedTarget = pendingLockedLaunch
+                    AnimatedVisibility(
+                        visible = lockedTarget != null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(130))
+                    ) {
+                        if (lockedTarget != null) {
+                            LiquidGlassPinGate(
+                                title = "Unlock ${lockedTarget.label}",
+                                subtitle = "Enter your 4-digit PIN to open this locked app",
+                                isCreateMode = false,
+                                verifyPin = c.settingsStore::verifyVaultPin,
+                                onCreatePin = {},
+                                onUnlocked = {
+                                    val tgt = lockedTarget
+                                    pendingLockedLaunch = null
+                                    executeUnlockedLaunch(
+                                        tgt.packageName,
+                                        tgt.className,
+                                        tgt.userHandle,
+                                        tgt.rect,
+                                        tgt.openHubRoute
+                                    )
+                                },
+                                onCancel = { pendingLockedLaunch = null }
+                            )
+                        }
+                    }
+
                     LiquidGlassVolumeBarOverlay(alignRightSide = true)
                 }
             }
@@ -561,7 +664,7 @@ class LauncherActivity : AppCompatActivity() {
         isLaunchingApp.value = false
         if (leftToExternalScreen) {
             leftToExternalScreen = false
-            isReturningFromApp.value = true
+            returnTriggerId.intValue += 1
         }
     }
 
@@ -573,6 +676,11 @@ class LauncherActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         leftToExternalScreen = true
+        viewModel.setEditMode(false)
+        viewModel.setQuickActionItem(null)
+        viewModel.setResizingFolderItemId(null)
+        viewModel.openFolder(null)
+        viewModel.setSearchOpen(false)
         runCatching { viewModel.appWidgetHost.stopListening() }
     }
 }

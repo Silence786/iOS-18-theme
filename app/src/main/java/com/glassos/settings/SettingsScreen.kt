@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
@@ -112,7 +113,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    initialCategory: SettingsCategory? = null
+    initialCategory: SettingsCategory? = null,
+    onOpenVault: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
@@ -312,6 +314,42 @@ fun SettingsScreen(
                                 }
                             }
                         )
+                    }
+                }
+
+                if (onOpenVault != null) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassPressScale(0.98f)
+                                .liquidGlass(
+                                    cornerRadius = GlassRadii.large,
+                                    tintLevel = GlassTintLevel.REGULAR,
+                                    accentTint = snapshot.effectiveAccentColor(),
+                                    useLiveBlur = false
+                                )
+                                .clickable(onClick = onOpenVault)
+                                .testTag("settings_open_vault_card")
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(snapshot.effectiveAccentColor()),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = "Privacy Vault", tint = Color.White, modifier = Modifier.size(19.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Privacy & Media Vault", color = Color.White, style = textStyles.headline)
+                                Text("App Locker, App Hider, Photo, Video & Music Hider", color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                        }
                     }
                 }
 

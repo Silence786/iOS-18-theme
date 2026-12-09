@@ -151,7 +151,12 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                 if (velocityY > 220f && !triggeredInGesture) {
                     triggeredInGesture = true
                     recordHotZoneTrigger()
-                    showControlCenter()
+                    val launcherCallback = onInLauncherControlCenterRequested
+                    if (LiquidGlassVolumeHudState.isInAppHostActive && launcherCallback != null) {
+                        launcherCallback()
+                    } else {
+                        showControlCenter()
+                    }
                     return true
                 }
                 return false
@@ -171,7 +176,12 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                         if (!triggeredInGesture && dy > 24f) {
                             triggeredInGesture = true
                             recordHotZoneTrigger()
-                            showControlCenter()
+                            val launcherCallback = onInLauncherControlCenterRequested
+                            if (LiquidGlassVolumeHudState.isInAppHostActive && launcherCallback != null) {
+                                launcherCallback()
+                            } else {
+                                showControlCenter()
+                            }
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -234,7 +244,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     ControlCenterOverlay(
                         activeTiles = tiles,
                         settingsStore = app.container.settingsStore,
-                        useInternalBlurBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.S,
+                        useInternalBlurBackdrop = true,
                         onClose = { hideControlCenter() }
                     )
                 }
@@ -244,13 +254,15 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND,
             PixelFormat.TRANSLUCENT
         ).apply {
-            dimAmount = 0.28f
+            dimAmount = 0.42f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                blurBehindRadius = 115
+                blurBehindRadius = 120
             }
         }
         runCatching {
@@ -336,6 +348,9 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         const val ACTION_HIDE_CONTROL_CENTER = "com.glassos.overlay.HIDE_CC"
         const val ACTION_SHOW_VOLUME_HUD = "com.glassos.overlay.SHOW_VOL"
         const val ACTION_REFRESH_OVERLAYS = "com.glassos.overlay.REFRESH"
+
+        @Volatile
+        var onInLauncherControlCenterRequested: (() -> Unit)? = null
 
         @Volatile
         private var lastHotZoneTriggerMs: Long = 0L

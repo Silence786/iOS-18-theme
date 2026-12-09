@@ -80,12 +80,15 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -142,6 +145,7 @@ import com.glassos.data.HomeItemEntity
 import com.glassos.data.PageEntity
 import com.glassos.glass.BlurredBackdropLayer
 import com.glassos.glass.GlassMotion
+import com.glassos.glass.GlassPreset
 import com.glassos.glass.GlassRadii
 import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.IconStyle
@@ -422,6 +426,8 @@ fun HomeScreen(
     onAddPage: () -> Unit,
     onOpenControlCenter: () -> Unit,
     onOpenNotificationShade: () -> Unit,
+    onOpenStandBy: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
     onDoubleTapLock: () -> Unit,
     onAddRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
@@ -474,18 +480,23 @@ fun HomeScreen(
     val totalPagerPages = visiblePages.size + if (snapshot.showAppLibrary) 1 else 0
     val pagerState = rememberPagerState(pageCount = { totalPagerPages })
 
-    // Memoize lookups so scrolling & dragging run at 60/120fps without allocations
+    // Memoize lookups so scrolling & dragging run at 60/120fps without allocations; filter hidden Vault apps everywhere
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val foldersById = remember(folders) { folders.associateBy { it.id } }
-    val dockItems = remember(homeItems) { homeItems.filter { it.isDock } }
-    val gridItemsByPage = remember(homeItems) {
+    val dockItems = remember(homeItems, hiddenApps) {
+        homeItems.filter { it.isDock && !hiddenApps.contains(it.packageName) }
+    }
+    val gridItemsByPage = remember(homeItems, hiddenApps) {
         homeItems
-            .filter { !it.isDock && (it.type == "FOLDER" || it.parentFolderId == null) }
+            .filter {
+                !it.isDock &&
+                    (it.type == "FOLDER" || (it.parentFolderId == null && !hiddenApps.contains(it.packageName)))
+            }
             .groupBy { it.pageIndex }
     }
-    val folderChildrenMap = remember(homeItems) {
+    val folderChildrenMap = remember(homeItems, hiddenApps) {
         homeItems
-            .filter { it.type != "FOLDER" && it.parentFolderId != null }
+            .filter { it.type != "FOLDER" && it.parentFolderId != null && !hiddenApps.contains(it.packageName) }
             .groupBy { it.parentFolderId!! }
     }
 
@@ -857,6 +868,8 @@ fun HomeScreen(
                                 onOpenLockScreen = {
                                     context.launchGlassActivity(Intent(context, LockScreenActivity::class.java))
                                 },
+                                onOpenStandBy = onOpenStandBy,
+                                onOpenVault = onOpenVault,
                                 onOpenSettings = {
                                     context.launchGlassActivity(
                                         Intent(context, MainActivity::class.java).apply {
@@ -1081,12 +1094,12 @@ fun HomeScreen(
                             val cellW = (availW - colGap * (gridCols - 1)) / gridCols
                             val cellH = (availH - rowGap * (gridRows - 1)) / gridRows
                             val labelReserveDp = if (snapshot.showIconLabels) {
-                                if (snapshot.iconLabelLines >= 2) 32.dp else 19.dp
+                                if (snapshot.iconLabelLines >= 2) 28.dp else 18.dp
                             } else 0.dp
                             val effectiveIconDp = minOf(
                                 gridIconDp,
-                                (cellH - labelReserveDp - 2.dp).coerceAtLeast(34.dp),
-                                (cellW - 4.dp).coerceAtLeast(34.dp)
+                                (cellH - labelReserveDp - 2.dp).coerceAtLeast(24.dp),
+                                (cellW - 4.dp).coerceAtLeast(24.dp)
                             )
                             val totalGridHeight = cellH * maxRowEnd + rowGap * (maxRowEnd - 1)
 
@@ -1425,11 +1438,11 @@ fun HomeScreen(
                                                                     }
                                                                 }
                                                                 if (snapshot.showIconLabels) {
-                                                                    Spacer(Modifier.height(2.dp))
+                                                                    Spacer(Modifier.height(if (cellH < 64.dp) 1.dp else 2.dp))
                                                                     Text(
                                                                         text = label,
                                                                         color = labelColor,
-                                                                        style = textStyles.caption1,
+                                                                        style = if (cellH < 64.dp) textStyles.caption2 else textStyles.caption1,
                                                                         maxLines = snapshot.iconLabelLines.coerceIn(1, 2),
                                                                         overflow = TextOverflow.Ellipsis,
                                                                         textAlign = TextAlign.Center
@@ -1804,10 +1817,12 @@ fun HomeScreen(
         ) {
             SearchOverlay(
                 installedApps = installedApps,
+                hiddenPackages = hiddenApps,
                 iconBitmaps = iconBitmaps,
                 recentSearches = recentSearches,
                 onAddRecentSearch = onAddRecentSearch,
                 onClearRecentSearches = onClearRecentSearches,
+                onOpenStandBy = onOpenStandBy,
                 onLaunchApp = { app -> onLaunchApp(app, null) },
                 onDismiss = { onSetSearchOpen(false) }
             )
@@ -1992,6 +2007,59 @@ private fun HomeCustomizeBottomSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(preset.title, color = Color.White, style = textStyles.caption1, maxLines = 1)
+                    }
+                }
+            }
+
+            // One-Tap Liquid Glass Mood Vibes
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple("Frost", 0xFF64D2FFL, GlassPreset.FROSTED),
+                    Triple("Neon", 0xFFBF5AF2L, GlassPreset.LIQUID),
+                    Triple("Amber", 0xFFFF9F0AL, GlassPreset.TINTED),
+                    Triple("Mint", 0xFF30D158L, GlassPreset.CLEAR_GLASS)
+                ).forEach { (moodLabel, hex, presetKind) ->
+                    val activeMood = !snapshot.autoAccentFromWallpaper &&
+                        snapshot.accentColorHex == hex &&
+                        snapshot.glassPreset == presetKind
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassPressScale(0.95f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (activeMood) Color(hex).copy(alpha = 0.34f)
+                                else Color.White.copy(alpha = 0.12f)
+                            )
+                            .border(
+                                width = if (activeMood) 1.2.dp else 0.5.dp,
+                                color = if (activeMood) Color(hex) else Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                onUpdateAppearance {
+                                    it.copy(
+                                        autoAccentFromWallpaper = false,
+                                        accentColorHex = hex,
+                                        glassPreset = presetKind
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(moodLabel, color = Color.White, style = textStyles.caption2, maxLines = 1)
                     }
                 }
             }
@@ -2387,9 +2455,13 @@ fun QuickActionSpotlightOverlay(
     folder: FolderEntity? = null,
     folderItems: List<HomeItemEntity> = emptyList(),
     iconBitmaps: Map<String, Bitmap> = emptyMap(),
+    isAppLocked: Boolean = false,
+    isAppHidden: Boolean = false,
     onLaunchApp: () -> Unit,
     onLaunchShortcut: (android.content.pm.ShortcutInfo) -> Unit,
     onRenameAndEditIcon: () -> Unit,
+    onToggleAppLock: () -> Unit = {},
+    onToggleHideApp: () -> Unit = {},
     onCustomizeFolderResize: () -> Unit = {},
     onEditFolderAppearance: () -> Unit = {},
     onUngroupFolder: () -> Unit = {},
@@ -2619,6 +2691,16 @@ fun QuickActionSpotlightOverlay(
                         }
 
                         QuickActionRow(Icons.Rounded.Edit, "Customize Icon & Name", onClick = onRenameAndEditIcon)
+                        QuickActionRow(
+                            icon = if (isAppLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                            label = if (isAppLocked) "Unlock App (PIN)" else "Lock App (PIN)",
+                            onClick = onToggleAppLock
+                        )
+                        QuickActionRow(
+                            icon = Icons.Rounded.VisibilityOff,
+                            label = if (isAppHidden) "Unhide App" else "Hide App in Vault",
+                            onClick = onToggleHideApp
+                        )
                         QuickActionRow(Icons.Rounded.Edit, "Edit Home Screen", onClick = onEnterEditMode)
                         QuickActionRow(Icons.Rounded.Tune, "Customize Size", onClick = onOpenCustomize)
                         QuickActionRow(Icons.Rounded.PushPin, "Pin Shortcut", onClick = onPinGlassShortcut)

@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 @Composable
@@ -44,8 +45,15 @@ fun GestureDetectorHost(
                     onDoubleTap = {
                         if (!isTouchBlockedByChild()) onDoubleTapEmpty()
                     },
-                    onLongPress = {
-                        if (!isTouchBlockedByChild()) onLongPressEmpty()
+                    onLongPress = { offset ->
+                        val edgeMargin = 48.dp.toPx()
+                        val inSafeCenter = offset.x > edgeMargin &&
+                            offset.x < (size.width - edgeMargin) &&
+                            offset.y > edgeMargin &&
+                            offset.y < (size.height - edgeMargin)
+                        if (inSafeCenter && !isTouchBlockedByChild()) {
+                            onLongPressEmpty()
+                        }
                     }
                 )
             }

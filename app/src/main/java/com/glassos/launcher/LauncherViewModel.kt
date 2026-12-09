@@ -182,7 +182,7 @@ class LauncherViewModel(
         }
 
         override fun onPackageChanged(packageName: String, user: UserHandle) {
-            iconEngine.clearCache()
+            iconEngine.invalidatePackage(packageName)
             refreshInstalledApps()
         }
 
@@ -398,6 +398,7 @@ class LauncherViewModel(
     private suspend fun regenerateIconsProgressively(apps: List<InstalledApp>, snap: ThemeSnapshot) {
         withContext(iconDispatcher) {
             if (apps.isEmpty()) return@withContext
+            val overridesMap = iconEngine.getOverridesMap()
             val priorityPkgs = homeItems.value
                 .filter { it.isDock || it.pageIndex == 0 }
                 .map { it.packageName }
@@ -405,16 +406,17 @@ class LauncherViewModel(
             val ordered = apps.sortedByDescending { priorityPkgs.contains(it.packageName) }
 
             val working = _iconBitmaps.value.toMutableMap()
-            ordered.chunked(12).forEach { chunk ->
+            ordered.chunked(24).forEach { chunk ->
                 val rendered = coroutineScope {
                     chunk.map { app ->
                         async {
                             val bmp = iconEngine.getRenderedIcon(
-                                app.packageName,
-                                app.className,
-                                app.userHandle,
-                                snap,
-                                app.label
+                                packageName = app.packageName,
+                                className = app.className,
+                                userHandle = app.userHandle,
+                                snapshot = snap,
+                                label = app.label,
+                                preloadedOverrides = overridesMap
                             )
                             if (bmp != null) "${app.packageName}/${app.className}" to bmp else null
                         }

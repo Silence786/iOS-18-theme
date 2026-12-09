@@ -12,6 +12,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.glassos.glass.ThemeSnapshot
 import com.glassos.util.Logger
+import com.glassos.vault.VaultPinHasher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,6 +102,12 @@ class SettingsStore(private val context: Context) {
     private val _safeModeActive = MutableStateFlow(false)
     val safeModeActive: StateFlow<Boolean> = _safeModeActive.asStateFlow()
 
+    private val _hasVaultPin = MutableStateFlow(false)
+    val hasVaultPin: StateFlow<Boolean> = _hasVaultPin.asStateFlow()
+
+    private val _lockVaultItself = MutableStateFlow(true)
+    val lockVaultItself: StateFlow<Boolean> = _lockVaultItself.asStateFlow()
+
     private val encryptedPrefs: SharedPreferences by lazy {
         try {
             val masterKey = MasterKey.Builder(context)
@@ -121,6 +128,8 @@ class SettingsStore(private val context: Context) {
 
     init {
         scope.launch {
+            _hasVaultPin.value = !encryptedPrefs.getString("vault_pin_hash", "").isNullOrBlank()
+            _lockVaultItself.value = encryptedPrefs.getBoolean("vault_lock_self", true)
             context.glassDataStore.data.collect { prefs ->
                 val raw = prefs[KEY_SNAPSHOT]
                 if (!raw.isNullOrBlank()) {
@@ -249,6 +258,39 @@ class SettingsStore(private val context: Context) {
 
     fun setMarketplaceUrl(url: String) {
         encryptedPrefs.edit().putString("marketplace_url", url.trim()).apply()
+    }
+
+    fun hasVaultPin(): Boolean =
+        !encryptedPrefs.getString("vault_pin_hash", "").isNullOrBlank()
+
+    fun setVaultPin(pin: String) {
+        if (!VaultPinHasher.isValidPinFormat(pin)) return
+        val salt = VaultPinHasher.generateSaltHex()
+        val hash = VaultPinHasher.hashPin(pin, salt)
+        encryptedPrefs.edit()
+            .putString("vault_pin_salt", salt)
+            .putString("vault_pin_hash", hash)
+            .apply()
+        _hasVaultPin.value = true
+    }
+
+    fun verifyVaultPin(pin: String): Boolean {
+        val salt = encryptedPrefs.getString("vault_pin_salt", "") ?: ""
+        val hash = encryptedPrefs.getString("vault_pin_hash", "") ?: ""
+        return VaultPinHasher.verifyPin(pin, salt, hash)
+    }
+
+    fun removeVaultPin() {
+        encryptedPrefs.edit()
+            .remove("vault_pin_salt")
+            .remove("vault_pin_hash")
+            .apply()
+        _hasVaultPin.value = false
+    }
+
+    fun setLockVaultItself(enabled: Boolean) {
+        encryptedPrefs.edit().putBoolean("vault_lock_self", enabled).apply()
+        _lockVaultItself.value = enabled
     }
 
     // Launcher crash-loop safe mode protection (3 crashes within 60 seconds)

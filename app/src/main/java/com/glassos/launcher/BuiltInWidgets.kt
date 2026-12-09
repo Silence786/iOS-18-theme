@@ -1,9 +1,13 @@
 package com.glassos.launcher
 
+import android.app.ActivityManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,7 +40,12 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,12 +65,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.glassos.glass.FontChoice
 import com.glassos.glass.GlassFonts
 import com.glassos.glass.GlassRadii
@@ -69,13 +81,17 @@ import com.glassos.glass.GlassTintLevel
 import com.glassos.glass.LocalGlassTextStyles
 import com.glassos.glass.LocalIsDarkTheme
 import com.glassos.glass.LocalThemeSnapshot
+import com.glassos.glass.glassPressScale
 import com.glassos.glass.liquidGlass
+import com.glassos.overlay.DynamicIslandLiveState
+import com.glassos.util.Haptics
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -104,6 +120,8 @@ fun GlassBuiltInWidget(
             "calendar" -> CalendarGlassWidget()
             "battery" -> BatteryGlassWidget()
             "notes" -> NotesGlassWidget(notesText, onNotesChange)
+            "focus" -> FocusGlassWidget()
+            "system_pulse" -> SystemPulseGlassWidget()
             "smart_stack" -> SmartStackGlassWidget(weatherState, notesText, onNotesChange)
             else -> ClockGlassWidget()
         }
@@ -507,7 +525,7 @@ fun SmartStackGlassWidget(
 ) {
     val snapshot = LocalThemeSnapshot.current
     var stackIndex by remember { mutableIntStateOf(0) }
-    val widgets = listOf("clock", "weather", "battery", "calendar")
+    val widgets = listOf("clock", "weather", "focus", "system_pulse", "battery", "calendar")
 
     LaunchedEffect(snapshot.smartStackAutoRotate) {
         if (snapshot.smartStackAutoRotate) {
@@ -539,6 +557,8 @@ fun SmartStackGlassWidget(
             when (activeKind) {
                 "clock" -> ClockGlassWidget()
                 "weather" -> WeatherGlassWidget(weatherState)
+                "focus" -> FocusGlassWidget()
+                "system_pulse" -> SystemPulseGlassWidget()
                 "battery" -> BatteryGlassWidget()
                 "calendar" -> CalendarGlassWidget()
                 else -> NotesGlassWidget(notesText, onNotesChange)
@@ -561,6 +581,255 @@ fun SmartStackGlassWidget(
 }
 
 @Composable
+fun FocusGlassWidget() {
+    val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
+    val view = LocalView.current
+    val timerState by DynamicIslandLiveState.timer.collectAsStateWithLifecycle()
+    val accent = snapshot.effectiveAccentColor()
+
+    val pulseTransition = rememberInfiniteTransition(label = "focus_widget_pulse")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "focus_halo"
+    )
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Timer, contentDescription = null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Focus", color = Color(0xFFFF9F0A), style = textStyles.caption1, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                text = if (timerState.running) "LIVE" else "READY",
+                color = if (timerState.running) Color(0xFF30D158) else Color.White.copy(alpha = 0.55f),
+                style = textStyles.caption2,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(72.dp)) {
+                val r = size.minDimension / 2f - 4.dp.toPx()
+                if (timerState.running && !snapshot.reduceMotion) {
+                    drawCircle(
+                        color = accent.copy(alpha = 0.16f),
+                        radius = r * haloScale
+                    )
+                }
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.14f),
+                    radius = r,
+                    style = Stroke(width = 5.dp.toPx())
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(listOf(accent, Color(0xFFFF9F0A), accent)),
+                    startAngle = -90f,
+                    sweepAngle = 360f * timerState.progressFraction,
+                    useCenter = false,
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            Text(
+                text = timerState.formattedTime,
+                color = Color.White,
+                style = textStyles.subhead.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                )
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .glassPressScale(0.95f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (timerState.running) Color(0xFFFF9F0A) else accent)
+                    .clickable {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        DynamicIslandLiveState.toggleRunning()
+                    }
+                    .padding(vertical = 5.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (timerState.running) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (timerState.running) "Pause" else "Start",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(if (timerState.running) "Pause" else "Start", color = Color.White, style = textStyles.caption2)
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .glassPressScale(0.94f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable {
+                        Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
+                        DynamicIslandLiveState.reset()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Reset", tint = Color.White, modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun SystemPulseGlassWidget() {
+    val context = LocalContext.current
+    val textStyles = LocalGlassTextStyles.current
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15_000L)
+            refreshTick++
+        }
+    }
+
+    val pulseStats = remember(refreshTick) { readDevicePulseMetrics(context) }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFF64D2FF), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Device Pulse", color = Color.White, style = textStyles.caption1, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PulseRingGauge(
+                label = "RAM",
+                pct = pulseStats.ramUsedPct,
+                ringColor = Color(0xFF64D2FF)
+            )
+            PulseRingGauge(
+                label = "Disk",
+                pct = pulseStats.storageUsedPct,
+                ringColor = Color(0xFFBF5AF2)
+            )
+            PulseRingGauge(
+                label = "Bat",
+                pct = pulseStats.batteryPct,
+                ringColor = if (pulseStats.batteryPct < 20) Color(0xFFFF453A) else Color(0xFF30D158)
+            )
+        }
+
+        Text(
+            text = "${pulseStats.freeRamGb} GB free RAM · ${pulseStats.freeDiskGb} GB free",
+            color = Color.White.copy(alpha = 0.68f),
+            style = textStyles.caption2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PulseRingGauge(
+    label: String,
+    pct: Int,
+    ringColor: Color
+) {
+    val textStyles = LocalGlassTextStyles.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(
+            modifier = Modifier.size(44.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(44.dp)) {
+                val r = size.minDimension / 2f - 3.dp.toPx()
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.14f),
+                    radius = r,
+                    style = Stroke(width = 4.dp.toPx())
+                )
+                drawArc(
+                    color = ringColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * (pct.coerceIn(0, 100) / 100f),
+                    useCenter = false,
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            Text(
+                text = "$pct%",
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(label, color = Color.White.copy(alpha = 0.72f), style = textStyles.caption2)
+    }
+}
+
+private data class DevicePulseMetrics(
+    val ramUsedPct: Int,
+    val storageUsedPct: Int,
+    val batteryPct: Int,
+    val freeRamGb: String,
+    val freeDiskGb: String
+)
+
+private fun readDevicePulseMetrics(context: Context): DevicePulseMetrics {
+    val am = context.getSystemService(ActivityManager::class.java)
+    val mi = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(mi)
+    val totalMem = mi.totalMem.coerceAtLeast(1L)
+    val availMem = mi.availMem.coerceAtLeast(0L)
+    val ramUsedPct = (((totalMem - availMem) * 100.0) / totalMem).roundToInt().coerceIn(5, 99)
+    val freeRamGb = String.format(Locale.US, "%.1f", availMem / 1_073_741_824.0)
+
+    val stat = StatFs(Environment.getDataDirectory().path)
+    val totalDisk = stat.totalBytes.coerceAtLeast(1L)
+    val availDisk = stat.availableBytes.coerceAtLeast(0L)
+    val storageUsedPct = (((totalDisk - availDisk) * 100.0) / totalDisk).roundToInt().coerceIn(5, 99)
+    val freeDiskGb = String.format(Locale.US, "%.0f", availDisk / 1_073_741_824.0)
+
+    val bm = context.getSystemService(BatteryManager::class.java)
+    val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 85
+
+    return DevicePulseMetrics(ramUsedPct, storageUsedPct, batteryPct, freeRamGb, freeDiskGb)
+}
+
+@Composable
 fun WidgetGallerySheet(
     onAddBuiltInWidget: (kind: String, spanX: Int, spanY: Int) -> Unit,
     onDismiss: () -> Unit
@@ -569,6 +838,8 @@ fun WidgetGallerySheet(
     val presets = listOf(
         Triple("clock", "Clock", 2 to 2),
         Triple("weather", "Weather (Open-Meteo)", 2 to 2),
+        Triple("focus", "Focus & Breathing Timer", 2 to 2),
+        Triple("system_pulse", "Device Pulse (RAM & Storage)", 2 to 2),
         Triple("calendar", "Calendar", 2 to 2),
         Triple("battery", "Battery & Devices", 2 to 2),
         Triple("notes", "Sticky Notes", 4 to 2),

@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
@@ -55,10 +57,15 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wifi
@@ -118,6 +125,8 @@ fun ControlCenterOverlay(
     activeTiles: List<String>,
     settingsStore: SettingsStore,
     useInternalBlurBackdrop: Boolean = true,
+    onOpenStandBy: (() -> Unit)? = null,
+    onOpenVault: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -200,12 +209,11 @@ fun ControlCenterOverlay(
         if (useInternalBlurBackdrop) {
             BlurredBackdropLayer(
                 heavyBlur = true,
-                scrimAlpha = 0.46f,
+                scrimAlpha = 0.56f,
                 extraBlurDp = 36.dp,
                 modifier = Modifier.alpha(enterAlpha)
             )
         } else {
-            // Frosted atmospheric radial scrim allowing live 34dp blurred wallpaper & icons / FLAG_BLUR_BEHIND to shine through
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -213,9 +221,9 @@ fun ControlCenterOverlay(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0x68050812),
-                                Color(0x52080B16),
-                                Color(0x7004060D)
+                                Color(0xBB060812),
+                                Color(0xA6090C18),
+                                Color(0xC205070E)
                             )
                         )
                     )
@@ -238,25 +246,25 @@ fun ControlCenterOverlay(
                 .clickable(enabled = false) {},
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Sleek iOS 18 Liquid Glass Top Control Bar & Pull Handle
+            // Clean Liquid Glass Pull Handle & Minimal Header Pill
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .width(46.dp)
-                        .height(5.dp)
+                        .width(44.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.48f))
+                        .background(Color.White.copy(alpha = 0.52f))
                 )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -270,14 +278,7 @@ fun ControlCenterOverlay(
                             style = textStyles.headline,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Column {
-                            Text("Control Center", color = Color.White, style = textStyles.subhead)
-                            Text(
-                                stringResource(R.string.developed_by_silence),
-                                color = Color.White.copy(alpha = 0.62f),
-                                style = textStyles.caption2
-                            )
-                        }
+                        Text("Control Center", color = Color.White.copy(alpha = 0.88f), style = textStyles.subhead)
                     }
 
                     Box(
@@ -286,7 +287,8 @@ fun ControlCenterOverlay(
                             .liquidGlass(
                                 cornerRadius = GlassRadii.xlarge,
                                 tintLevel = GlassTintLevel.THIN,
-                                accentTint = snapshot.effectiveAccentColor()
+                                accentTint = snapshot.effectiveAccentColor(),
+                                useLiveBlur = false
                             )
                             .clickable(onClick = onClose)
                             .testTag("control_center_close_btn")
@@ -313,7 +315,7 @@ fun ControlCenterOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .height(152.dp)
-                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.SpaceEvenly
                 ) {
@@ -363,28 +365,100 @@ fun ControlCenterOverlay(
                     }
                 }
 
-                // Media Player Glass Card
+                // Interactive Media Player Glass Card with Universal Transport Controls
+                var musicActive by remember {
+                    mutableStateOf(runCatching { audioManager?.isMusicActive == true }.getOrDefault(false))
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .height(152.dp)
-                        .glassPressScale(0.95f)
-                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR)
+                        .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Now Playing", color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Now Playing", color = Color.White.copy(alpha = 0.78f), style = textStyles.caption1)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (musicActive) Color(0xFF30D158) else Color.White.copy(alpha = 0.25f))
+                        )
                     }
+
                     Text(
-                        if (GlassNotificationListenerService.isConnected.value) "Audio Ready" else "Notification Access optional for live track",
+                        text = if (musicActive) "Audio Playing" else "Tap to Play Media",
                         color = Color.White,
-                        style = textStyles.footnote,
-                        maxLines = 2
+                        style = textStyles.subhead,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
-                    Text("Use side keys or slider", color = Color.White.copy(alpha = 0.62f), style = textStyles.caption2)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .glassPressScale(0.90f)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .glassPressScale(0.90f)
+                                .clip(CircleShape)
+                                .background(snapshot.effectiveAccentColor())
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                                    musicActive = !musicActive
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (musicActive) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = "Play or Pause",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .glassPressScale(0.90f)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    dispatchMediaKey(audioManager, KeyEvent.KEYCODE_MEDIA_NEXT)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
 
@@ -451,7 +525,8 @@ fun ControlCenterOverlay(
                                 .liquidGlass(
                                     cornerRadius = GlassRadii.large,
                                     tintLevel = if (tile.active) GlassTintLevel.THICK else GlassTintLevel.REGULAR,
-                                    accentTint = if (tile.active) snapshot.effectiveAccentColor() else null
+                                    accentTint = if (tile.active) snapshot.effectiveAccentColor() else null,
+                                    useLiveBlur = false
                                 )
                                 .combinedClickable(
                                     onClick = {
@@ -513,6 +588,66 @@ fun ControlCenterOverlay(
                     }
                     repeat(columns - rowTiles.size) {
                         Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (onOpenStandBy != null || onOpenVault != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (onOpenStandBy != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .glassPressScale(0.95f)
+                                .liquidGlass(
+                                    cornerRadius = GlassRadii.large,
+                                    tintLevel = GlassTintLevel.REGULAR,
+                                    accentTint = Color(0xFFFF9F0A),
+                                    useLiveBlur = false
+                                )
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    onClose()
+                                    onOpenStandBy()
+                                }
+                                .testTag("cc_open_standby_btn")
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Bedtime, contentDescription = "StandBy Clock", tint = Color(0xFFFF9F0A), modifier = Modifier.size(20.dp))
+                            Text("StandBy Clock", color = Color.White, style = textStyles.caption1, maxLines = 1)
+                        }
+                    }
+                    if (onOpenVault != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .glassPressScale(0.95f)
+                                .liquidGlass(
+                                    cornerRadius = GlassRadii.large,
+                                    tintLevel = GlassTintLevel.REGULAR,
+                                    accentTint = Color(0xFF30D158),
+                                    useLiveBlur = false
+                                )
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    onClose()
+                                    onOpenVault()
+                                }
+                                .testTag("cc_open_vault_btn")
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = "Privacy Vault", tint = Color(0xFF30D158), modifier = Modifier.size(20.dp))
+                            Text("Privacy Vault", color = Color.White, style = textStyles.caption1, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -673,5 +808,14 @@ private fun openIntent(context: Context, intent: Intent) {
     runCatching {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+}
+
+private fun dispatchMediaKey(audioManager: AudioManager?, keyCode: Int) {
+    if (audioManager == null) return
+    runCatching {
+        val now = android.os.SystemClock.uptimeMillis()
+        audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 }

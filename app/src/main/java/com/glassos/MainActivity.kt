@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
@@ -88,6 +89,7 @@ import com.glassos.settings.SettingsViewModel
 import com.glassos.util.Perf
 import com.glassos.util.applyGlassCloseTransition
 import com.glassos.util.launchGlassActivity
+import com.glassos.vault.VaultScreen
 import com.glassos.wallpaper.WallpaperHubScreen
 
 class MainActivity : AppCompatActivity() {
@@ -135,9 +137,10 @@ class MainActivity : AppCompatActivity() {
         val initialTab = when {
             explicitAction == "com.glassos.action.OPEN_WALLPAPERS" ||
                 explicitRoute == "wallpapers" -> 0
-            explicitRoute == "themes" -> 2
+            explicitRoute == "vault" -> 2
+            explicitRoute == "themes" -> 3
             explicitAction == "com.glassos.action.OPEN_SETTINGS" ||
-                explicitRoute != null -> 3
+                explicitRoute != null -> 4
             else -> 0
         }
 
@@ -155,6 +158,8 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val snapshot by c.settingsStore.snapshot.collectAsStateWithLifecycle()
             val permState by c.permissionManager.state.collectAsStateWithLifecycle()
+            val hubApps by settingsViewModel.installedApps.collectAsStateWithLifecycle()
+            val hubIcons by settingsViewModel.appIconPreviews.collectAsStateWithLifecycle()
             var activeTab by remember { mutableIntStateOf(initialTab) }
 
             val roleLauncher = rememberLauncherForActivityResult(
@@ -314,13 +319,28 @@ class MainActivity : AppCompatActivity() {
                                             wallpaperApplier = c.wallpaperApplier,
                                             settingsStore = c.settingsStore
                                         )
-                                        2 -> SettingsScreen(
+                                        2 -> VaultScreen(
+                                            settingsStore = c.settingsStore,
+                                            vaultRepository = c.vaultRepository,
+                                            installedApps = hubApps,
+                                            iconPreviews = hubIcons,
+                                            onLaunchHiddenApp = { appInfo ->
+                                                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
+                                                if (launchIntent != null) {
+                                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    launchGlassActivity(launchIntent)
+                                                }
+                                            }
+                                        )
+                                        3 -> SettingsScreen(
                                             viewModel = settingsViewModel,
-                                            initialCategory = SettingsCategory.THEMES
+                                            initialCategory = SettingsCategory.THEMES,
+                                            onOpenVault = { activeTab = 2 }
                                         )
                                         else -> SettingsScreen(
                                             viewModel = settingsViewModel,
-                                            initialCategory = initialCategory
+                                            initialCategory = initialCategory,
+                                            onOpenVault = { activeTab = 2 }
                                         )
                                     }
                                 }
@@ -333,9 +353,9 @@ class MainActivity : AppCompatActivity() {
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .liquidGlass(cornerRadius = GlassRadii.dock, tintLevel = GlassTintLevel.REGULAR)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .liquidGlass(cornerRadius = GlassRadii.dock, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -354,18 +374,25 @@ class MainActivity : AppCompatActivity() {
                                 onClick = { activeTab = 1 }
                             )
                             HubNavItem(
-                                icon = Icons.Rounded.Palette,
-                                label = stringResource(R.string.nav_themes),
+                                icon = Icons.Rounded.Lock,
+                                label = stringResource(R.string.nav_vault),
                                 selected = activeTab == 2,
                                 accent = snapshot.effectiveAccentColor(),
                                 onClick = { activeTab = 2 }
                             )
                             HubNavItem(
-                                icon = Icons.Rounded.Settings,
-                                label = stringResource(R.string.nav_settings),
+                                icon = Icons.Rounded.Palette,
+                                label = stringResource(R.string.nav_themes),
                                 selected = activeTab == 3,
                                 accent = snapshot.effectiveAccentColor(),
                                 onClick = { activeTab = 3 }
+                            )
+                            HubNavItem(
+                                icon = Icons.Rounded.Settings,
+                                label = stringResource(R.string.nav_settings),
+                                selected = activeTab == 4,
+                                accent = snapshot.effectiveAccentColor(),
+                                onClick = { activeTab = 4 }
                             )
                         }
 
@@ -431,7 +458,7 @@ private fun HubNavItem(
             .clip(RoundedCornerShape(18.dp))
             .background(pillBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(

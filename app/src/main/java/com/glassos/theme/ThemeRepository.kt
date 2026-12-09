@@ -59,7 +59,21 @@ class ThemeRepository(
         settingsStore.replaceSnapshot(
             item.snapshot.copy(
                 onboardingCompleted = current.onboardingCompleted,
-                appLanguageTag = current.appLanguageTag
+                appLanguageTag = current.appLanguageTag,
+                gridColumns = current.gridColumns,
+                gridRows = current.gridRows,
+                iconSizeScale = current.iconSizeScale,
+                showIconLabels = current.showIconLabels,
+                iconLabelLines = current.iconLabelLines,
+                dockIconCount = current.dockIconCount,
+                hideStatusBar = current.hideStatusBar,
+                lockLayout = current.lockLayout,
+                liquidVolumeHudEnabled = current.liquidVolumeHudEnabled,
+                showNotificationDots = current.showNotificationDots,
+                showNotificationCount = current.showNotificationCount,
+                showAppLibrary = current.showAppLibrary,
+                reduceMotion = current.reduceMotion,
+                hapticStrength = current.hapticStrength
             )
         )
     }

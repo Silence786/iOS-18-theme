@@ -18,10 +18,13 @@ import com.glassos.glass.BackdropCache
 import com.glassos.glass.IconStyle
 import com.glassos.glass.ThemeSnapshot
 import com.glassos.util.Logger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
@@ -40,7 +43,8 @@ class IconEngine(
     private val iconOverrideDao: IconOverrideDao,
     private val backdropCache: BackdropCache
 ) {
-    private val memoryCache = object : LruCache<String, Bitmap>(80) {}
+    private val cacheIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val memoryCache = object : LruCache<String, Bitmap>(160) {}
     private val diskDir: File by lazy {
         File(context.cacheDir, "icon_cache").apply { mkdirs() }
     }
@@ -49,6 +53,10 @@ class IconEngine(
 
     private val _cacheVersion = MutableStateFlow(0L)
     val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+    suspend fun getOverridesMap(): Map<String, IconOverrideEntity> = withContext(Dispatchers.IO) {
+        iconOverrideDao.getOverridesOnce().associateBy { it.packageName }
+    }
 
     fun buildCacheKey(packageName: String, snapshot: ThemeSnapshot, overrideHash: Int = 0): String {
         val styleHash = listOf(
@@ -77,9 +85,14 @@ class IconEngine(
         className: String,
         userHandle: UserHandle = Process.myUserHandle(),
         snapshot: ThemeSnapshot,
-        label: String = ""
+        label: String = "",
+        preloadedOverrides: Map<String, IconOverrideEntity>? = null
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val override = iconOverrideDao.getOverridesOnce().find { it.packageName == packageName }
+        val override = if (preloadedOverrides != null) {
+            preloadedOverrides[packageName]
+        } else {
+            iconOverrideDao.getOverridesOnce().find { it.packageName == packageName }
+        }
         val overrideHash = override?.hashCode() ?: 0
         val key = buildCacheKey(packageName, snapshot, overrideHash)
 
@@ -177,14 +190,18 @@ class IconEngine(
     fun invalidatePackage(packageName: String) {
         val prefix = "${packageName}_"
         memoryCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { memoryCache.remove(it) }
-        diskDir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
-        _cacheVersion.value++
+        cacheIoScope.launch {
+            diskDir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+            _cacheVersion.value++
+        }
     }
 
     fun clearCache() {
         memoryCache.evictAll()
-        diskDir.listFiles()?.forEach { it.delete() }
-        _cacheVersion.value++
+        cacheIoScope.launch {
+            diskDir.listFiles()?.forEach { it.delete() }
+            _cacheVersion.value++
+        }
     }
 
     suspend fun saveCustomAppIcon(

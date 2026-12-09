@@ -67,10 +67,12 @@ import com.glassos.glass.liquidGlass
 @Composable
 fun SearchOverlay(
     installedApps: List<InstalledApp>,
+    hiddenPackages: Set<String> = emptySet(),
     iconBitmaps: Map<String, Bitmap>,
     recentSearches: List<String>,
     onAddRecentSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
+    onOpenStandBy: () -> Unit = {},
     onLaunchApp: (InstalledApp) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -93,9 +95,11 @@ fun SearchOverlay(
     )
 
     val calcResult = remember(query) { evaluateQuickMathOrUnit(query) }
-    val matchedApps = remember(query, installedApps) {
+    val matchedApps = remember(query, installedApps, hiddenPackages) {
         if (query.isBlank()) emptyList()
-        else installedApps.filter { it.label.contains(query, ignoreCase = true) }.take(8)
+        else installedApps
+            .filter { !hiddenPackages.contains(it.packageName) && it.label.contains(query, ignoreCase = true) }
+            .take(8)
     }
 
     val settingsTargets = remember(query) {
@@ -103,6 +107,8 @@ fun SearchOverlay(
             "Appearance & Liquid Glass" to "appearance",
             "Home Screen & Grid" to "home",
             "Liquid Glass Icons" to "icons",
+            "Privacy Vault & App Locker" to "vault",
+            "StandBy Nightstand Clock" to "standby",
             "Wallpaper Hub" to "wallpapers",
             "Control Center & Gestures" to "control_center",
             "Accessibility & Contrast" to "accessibility",
@@ -271,12 +277,17 @@ fun SearchOverlay(
                             .liquidGlass(cornerRadius = GlassRadii.medium, tintLevel = GlassTintLevel.THIN)
                             .clickable {
                                 onAddRecentSearch(query)
-                                context.launchGlassActivity(
-                                    Intent(context, MainActivity::class.java).apply {
-                                        putExtra("route", route)
-                                    }
-                                )
-                                onDismiss()
+                                if (route == "standby") {
+                                    onDismiss()
+                                    onOpenStandBy()
+                                } else {
+                                    context.launchGlassActivity(
+                                        Intent(context, MainActivity::class.java).apply {
+                                            putExtra("route", route)
+                                        }
+                                    )
+                                    onDismiss()
+                                }
                             }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically

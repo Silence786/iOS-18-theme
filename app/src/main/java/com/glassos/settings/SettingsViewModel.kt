@@ -28,11 +28,13 @@ import com.glassos.theme.ThemePackage
 import com.glassos.theme.ThemeRepository
 import com.glassos.wallpaper.WallpaperAutoChangeWorker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -106,6 +108,7 @@ class SettingsViewModel(
         }
     }
 
+    @OptIn(FlowPreview::class)
     private fun observeIconPreviewUpdates() {
         viewModelScope.launch(Dispatchers.IO) {
             combine(
@@ -120,11 +123,12 @@ class SettingsViewModel(
                         it.accentColorHex,
                         it.selectedIconPack
                     )
-                }.distinctUntilChanged(),
+                }.distinctUntilChanged().debounce(140),
                 iconEngine.cacheVersion
             ) { apps, _, _ -> apps }.collect { apps ->
                 if (apps.isEmpty()) return@collect
                 val snap = snapshot.value
+                val overridesMap = iconEngine.getOverridesMap()
                 val working = _appIconPreviews.value.toMutableMap()
                 var count = 0
                 for (app in apps) {
@@ -133,13 +137,14 @@ class SettingsViewModel(
                         className = app.className,
                         userHandle = app.userHandle,
                         snapshot = snap,
-                        label = app.label
+                        label = app.label,
+                        preloadedOverrides = overridesMap
                     )
                     if (bmp != null) {
                         working["${app.packageName}/${app.className}"] = bmp
                     }
                     count++
-                    if (count >= 16) {
+                    if (count >= 28) {
                         _appIconPreviews.value = working.toMap()
                         count = 0
                     }
@@ -237,7 +242,6 @@ class SettingsViewModel(
     fun applyTheme(item: GlassThemeItem) {
         themeRepository.applyTheme(item)
         glassEngine.qualityManager.evaluate(settingsStore.snapshot.value)
-        iconEngine.clearCache()
     }
 
     fun deleteCustomTheme(id: String) {

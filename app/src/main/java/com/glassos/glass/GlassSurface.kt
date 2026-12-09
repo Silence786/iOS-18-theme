@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
@@ -147,42 +146,29 @@ fun Modifier.liquidGlass(
     val rimWidthDp = (snapshot.rimThicknessDp * if (snapshot.increaseContrast) 1.4f else 1f).dp
     val rimAlpha = if (isSolidFallback) 0.30f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
 
-    val outerShadowElevation = if (snapshot.outerShadowStrength > 0.02f) {
-        (snapshot.outerShadowStrength * 14f).dp
+    val outerShadowElevation = if (snapshot.outerShadowStrength > 0.02f && quality != EffectiveQuality.BATTERY) {
+        (snapshot.outerShadowStrength * 12f).dp
     } else 0.dp
 
-    val topGlossAlpha = if (isSolidFallback) 0.08f else (0.14f * snapshot.specularRimIntensity).coerceIn(0.05f, 0.24f)
-    val baseAlpha = effectiveAlpha.coerceIn(0.28f, 0.96f)
-
-    val cachedNoiseBrush = remember(engine, snapshot.grainAmount, useLiveBlur, quality, tintLevel) {
-        if (snapshot.grainAmount > 0.002f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            engine != null && quality >= EffectiveQuality.HIGH && useLiveBlur &&
-            tintLevel.ordinal >= GlassTintLevel.REGULAR.ordinal
-        ) {
-            runCatching {
-                val noiseShader = engine.obtainNoiseShader()
-                noiseShader.setFloatUniform("uAmount", snapshot.grainAmount)
-                noiseShader.setFloatUniform("uSeed", 1.37f)
-                ShaderBrush(noiseShader)
-            }.getOrNull()
-        } else null
-    }
+    val topGlossAlpha = if (isSolidFallback) 0.08f else (0.18f * snapshot.specularRimIntensity).coerceIn(0.06f, 0.28f)
+    val baseAlpha = effectiveAlpha.coerceIn(0.24f, 0.94f)
 
     // Note: Background blur is handled by BlurredBackdropLayer / Window blurBehind so
-    // Modifier.liquidGlass never blurs foreground text, buttons, or icons inside the card.
+    // Modifier.liquidGlass renders crisp specular frost & refraction rims at 120fps without AGSL noise overhead.
     this
         .shadow(
             elevation = outerShadowElevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = 0.28f * snapshot.outerShadowStrength),
-            spotColor = Color.Black.copy(alpha = 0.34f * snapshot.outerShadowStrength)
+            ambientColor = Color.Black.copy(alpha = 0.26f * snapshot.outerShadowStrength),
+            spotColor = Color.Black.copy(alpha = 0.32f * snapshot.outerShadowStrength)
         )
         .clip(shape)
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    resolvedTintColor.copy(alpha = baseAlpha).compositeOverHighlight(topGlossAlpha),
-                    resolvedTintColor.copy(alpha = (baseAlpha + 0.08f).coerceIn(0.20f, 0.96f))
+                    resolvedTintColor.copy(alpha = (baseAlpha * 0.92f).coerceIn(0.22f, 0.94f))
+                        .compositeOverHighlight(topGlossAlpha),
+                    resolvedTintColor.copy(alpha = (baseAlpha + 0.07f).coerceIn(0.24f, 0.95f))
                 )
             )
         )
@@ -192,17 +178,16 @@ fun Modifier.liquidGlass(
             val h = this.size.height.coerceAtLeast(1f)
 
             if (!isSolidFallback) {
-                // Subtle liquid top sheen behind content
-                if (snapshot.tiltSheenEnabled && preset == GlassPreset.LIQUID && quality != EffectiveQuality.BATTERY) {
-                    val sheenCenter = Offset(x = w * 0.35f, y = h * 0.20f)
+                // Crisp Liquid Glass upper edge catchlight
+                if (preset == GlassPreset.LIQUID || preset == GlassPreset.CLEAR_GLASS) {
                     drawRect(
-                        brush = Brush.radialGradient(
+                        brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.11f * snapshot.specularRimIntensity),
+                                Color.White.copy(alpha = 0.14f * snapshot.specularRimIntensity),
                                 Color.Transparent
                             ),
-                            center = sheenCenter,
-                            radius = maxOf(w, h) * 0.78f
+                            startY = 0f,
+                            endY = h * 0.42f
                         )
                     )
                 }
@@ -211,45 +196,25 @@ fun Modifier.liquidGlass(
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                accentTint.copy(alpha = 0.22f),
-                                accentTint.copy(alpha = 0.07f)
+                                accentTint.copy(alpha = 0.24f),
+                                accentTint.copy(alpha = 0.08f)
                             )
                         )
                     )
-                }
-
-                // Soft inner edge depth behind content
-                if (snapshot.innerShadowStrength > 0.02f) {
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.09f * snapshot.specularRimIntensity),
-                                Color.Black.copy(alpha = 0.24f * snapshot.innerShadowStrength)
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(w, h)
-                        ),
-                        cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = Stroke(width = rimWidthDp.toPx() * 1.5f)
-                    )
-                }
-
-                if (cachedNoiseBrush != null) {
-                    drawRect(brush = cachedNoiseBrush, alpha = 0.25f)
                 }
             }
 
             drawContent()
 
-            // Specular rim border drawn in drawWithContent using DrawScope.size (zero extra layout pass)
+            // Specular Liquid Glass rim border
             if (rimWidthDp > 0.dp) {
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = (0.68f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.18f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.06f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.30f * rimAlpha).coerceIn(0f, 1f))
+                            Color.White.copy(alpha = (0.74f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.20f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.08f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.36f * rimAlpha).coerceIn(0f, 1f))
                         ),
                         start = Offset.Zero,
                         end = Offset(w, h)
