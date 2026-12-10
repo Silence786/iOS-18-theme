@@ -22,6 +22,7 @@ import com.glassos.icons.IconEngine
 import com.glassos.icons.ShortcutPinner
 import com.glassos.launcher.AppCategory
 import com.glassos.launcher.InstalledApp
+import com.glassos.launcher.classifyAppCategory
 import com.glassos.theme.GlassThemeItem
 import com.glassos.theme.ThemeExporter
 import com.glassos.theme.ThemePackage
@@ -95,7 +96,7 @@ class SettingsViewModel(
                             packageName = pkg,
                             className = cls,
                             label = label,
-                            category = AppCategory.OTHER,
+                            category = classifyAppCategory(act.applicationInfo, label),
                             userHandle = profile,
                             isWorkProfile = isWork
                         )
@@ -229,6 +230,19 @@ class SettingsViewModel(
                 homeDao,
                 snap.gridColumns,
                 snap.gridRows
+            )
+        }
+    }
+
+    fun organizeAppsIntoSmartFolders() {
+        val snap = settingsStore.snapshot.value
+        val categoryMap = _installedApps.value.associate { it.packageName to it.category }
+        viewModelScope.launch {
+            com.glassos.launcher.GridLayoutEngine.organizeIntoSmartFolders(
+                homeDao = homeDao,
+                categoryByPackage = categoryMap,
+                cols = snap.gridColumns,
+                rows = snap.gridRows
             )
         }
     }

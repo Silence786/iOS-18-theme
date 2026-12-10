@@ -384,6 +384,7 @@ data class ThemeSnapshot(
     val dynamicIslandOffsetX: Float = 0f,
     val dynamicIslandOffsetY: Float = 0f,
     val lockScreenOverlayEnabled: Boolean = true,
+    val backgroundOverlayEnabled: Boolean = false,
     val lockClockColorHex: Long = 0xFFFFFFFF,
     val lockClockFontChoice: FontChoice = FontChoice.IOS_ROUNDED,
     val lockClockBold: Boolean = true,

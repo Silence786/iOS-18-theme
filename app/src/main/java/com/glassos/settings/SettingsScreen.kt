@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -40,6 +41,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
@@ -48,8 +51,11 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -114,7 +120,8 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     initialCategory: SettingsCategory? = null,
-    onOpenVault: (() -> Unit)? = null
+    onOpenVault: (() -> Unit)? = null,
+    onOpenLockStudio: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
@@ -141,8 +148,11 @@ fun SettingsScreen(
     var versionTapCount by remember { mutableIntStateOf(0) }
     var newThemeName by remember { mutableStateOf("") }
 
+    var canWriteBrightness by remember { mutableStateOf(Settings.System.canWrite(context)) }
+
     LifecycleResumeEffect(Unit) {
         viewModel.permissionManager.refresh()
+        canWriteBrightness = Settings.System.canWrite(context)
         onPauseOrDispose { }
     }
 
@@ -213,16 +223,6 @@ fun SettingsScreen(
                 style = textStyles.largeTitle,
                 modifier = Modifier.weight(1f)
             )
-            if (viewModel.glassEngine.isCompatibilityMode()) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0x55FF9F0A))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("Compatibility Mode", color = Color.White, style = textStyles.caption2)
-                }
-            }
         }
 
         // Search Bar
@@ -263,133 +263,309 @@ fun SettingsScreen(
             label = "settings_nav_transition"
         ) { isRoot ->
         if (isRoot) {
-            // Root Settings List with Persistent Permission Health Card
+            // Simple, uncluttered Settings Root
+            val accent = snapshot.effectiveAccentColor()
+            val isDark = LocalIsDarkTheme.current
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                // Quick Essentials Card
                 item {
-                    PermissionHealthCard(
-                        grantedCount = permState.grantedCount,
-                        total = 5,
-                        onClick = { selectedCategory = SettingsCategory.PERMISSIONS }
-                    )
-                }
-
-                item {
-                    val isDark = LocalIsDarkTheme.current
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(Color(0xFF1C1C1E)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.DarkMode, contentDescription = "Dark Mode", tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(19.dp))
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
+                        Text(
+                            "Quick Controls",
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = textStyles.caption1
+                        )
+
+                        // Dark Mode Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.DarkMode, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text("Dark Mode", color = Color.White, style = textStyles.headline)
-                                Text(
-                                    if (isDark) "OLED Dark active" else "Light Glass active",
-                                    color = Color.White.copy(alpha = 0.65f),
-                                    style = textStyles.caption1
-                                )
                             }
+                            Switch(
+                                checked = isDark,
+                                onCheckedChange = { checked ->
+                                    viewModel.applySettingUpdate {
+                                        it.copy(themeMode = if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
+                                    }
+                                }
+                            )
                         }
-                        Switch(
-                            checked = isDark,
-                            onCheckedChange = { checked ->
-                                viewModel.applySettingUpdate {
-                                    it.copy(themeMode = if (checked) ThemeMode.DARK else ThemeMode.LIGHT)
+
+                        // Background Service Off/On Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Rounded.PowerSettingsNew,
+                                    contentDescription = null,
+                                    tint = if (snapshot.backgroundOverlayEnabled) Color(0xFF30D158) else Color.White.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Background Edge Service", color = Color.White, style = textStyles.headline)
+                                    Text(
+                                        if (snapshot.backgroundOverlayEnabled) "Active globally" else "Off · Saves battery",
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        style = textStyles.caption2
+                                    )
                                 }
                             }
-                        )
-                    }
-                }
+                            Switch(
+                                checked = snapshot.backgroundOverlayEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.applySettingUpdate { it.copy(backgroundOverlayEnabled = enabled) }
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "Background edge overlay enabled" else "Stopped running in background",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                        }
 
-                if (onOpenVault != null) {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .glassPressScale(0.98f)
-                                .liquidGlass(
-                                    cornerRadius = GlassRadii.large,
-                                    tintLevel = GlassTintLevel.REGULAR,
-                                    accentTint = snapshot.effectiveAccentColor(),
-                                    useLiveBlur = false
-                                )
-                                .clickable(onClick = onOpenVault)
-                                .testTag("settings_open_vault_card")
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(snapshot.effectiveAccentColor()),
-                                contentAlignment = Alignment.Center
+                        // Home Grid Quick Presets Row
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Home Grid (${snapshot.gridColumns}×${snapshot.gridRows})", color = Color.White, style = textStyles.subhead)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.Lock, contentDescription = "Privacy Vault", tint = Color.White, modifier = Modifier.size(19.dp))
+                                listOf(4 to 6, 4 to 8, 5 to 6, 5 to 8).forEach { (cols, rows) ->
+                                    val active = snapshot.gridColumns == cols && snapshot.gridRows == rows
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .glassPressScale(0.95f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (active) accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.08f))
+                                            .border(
+                                                width = if (active) 1.5.dp else 1.dp,
+                                                color = if (active) accent else Color.White.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable {
+                                                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                                viewModel.applyGridPreset(cols, rows)
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("${cols}×${rows}", color = Color.White, style = textStyles.caption1)
+                                    }
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Privacy & Media Vault", color = Color.White, style = textStyles.headline)
-                                Text("App Locker, App Hider, Photo, Video & Music Hider", color = Color.White.copy(alpha = 0.72f), style = textStyles.caption1)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassPressScale(0.96f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accent.copy(alpha = 0.22f))
+                                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                        viewModel.organizeAppsIntoSmartFolders()
+                                        Toast.makeText(
+                                            context,
+                                            "Home apps organized into Smart Folders",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .testTag("settings_quick_smart_folders_btn")
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Smart Auto-Folders", color = Color.White, style = textStyles.caption1)
                             }
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.7f))
+                        }
+
+                        // Action chips if Default Launcher or System Brightness permission is missing
+                        if (!permState.isDefaultLauncher || !canWriteBrightness) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!permState.isDefaultLauncher) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .glassPressScale(0.96f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(accent.copy(alpha = 0.25f))
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(viewModel.permissionManager.buildDefaultLauncherIntent())
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Home, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Set Default Home", color = Color.White, style = textStyles.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (!canWriteBrightness) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .glassPressScale(0.96f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0x44FFD60A))
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                                            Uri.parse("package:${context.packageName}")
+                                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Brightness Access", color = Color.White, style = textStyles.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                items(SettingsCategory.entries, key = { it.name }) { cat ->
+                // Core Feature Shortcuts (Vault, Lock Studio, Custom Icons)
+                item {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .glassPressScale(0.98f)
-                            .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR)
-                            .clickable { selectedCategory = cat }
-                            .testTag("settings_cat_${cat.name.lowercase()}")
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
+                        if (onOpenLockStudio != null) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .glassPressScale(0.96f)
+                                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                    .clickable(onClick = onOpenLockStudio)
+                                    .testTag("settings_open_lock_studio_card")
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.LockClock, contentDescription = null, tint = Color(0xFF64D2FF), modifier = Modifier.size(22.dp))
+                                Text("Lock Studio", color = Color.White, style = textStyles.headline, maxLines = 1)
+                                Text("Clock & style", color = Color.White.copy(alpha = 0.65f), style = textStyles.caption2, maxLines = 1)
+                            }
+                        }
+                        if (onOpenVault != null) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .glassPressScale(0.96f)
+                                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                    .clickable(onClick = onOpenVault)
+                                    .testTag("settings_open_vault_card")
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                                Text("Vault", color = Color.White, style = textStyles.headline, maxLines = 1)
+                                Text("Locker & Hider", color = Color.White.copy(alpha = 0.65f), style = textStyles.caption2, maxLines = 1)
+                            }
+                        }
+                        Column(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color(cat.iconHex)),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .glassPressScale(0.96f)
+                                .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                .clickable { selectedCategory = SettingsCategory.ICONS }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(cat.title.take(1), color = Color.White, style = textStyles.headline)
+                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFFBF5AF2), modifier = Modifier.size(22.dp))
+                            Text("App Icons", color = Color.White, style = textStyles.headline, maxLines = 1)
+                            Text("Custom PNG/ZIP", color = Color.White.copy(alpha = 0.65f), style = textStyles.caption2, maxLines = 1)
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(cat.title, color = Color.White, style = textStyles.headline)
-                            Text(cat.subtitle, color = Color.White.copy(alpha = 0.65f), style = textStyles.caption1)
-                        }
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
                     }
                 }
+
+                // Compact 2-column All Categories Grid
                 item {
                     Text(
-                        text = "Silence iOS 18 · Developed by Silence",
-                        color = Color.White.copy(alpha = 0.6f),
+                        "Customize More",
+                        color = Color.White.copy(alpha = 0.72f),
                         style = textStyles.caption1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
-                item { Spacer(Modifier.height(90.dp)) }
+
+                val pairs = SettingsCategory.entries.chunked(2)
+                items(pairs, key = { pair -> pair.joinToString("_") { it.name } }) { rowCats ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowCats.forEach { cat ->
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .glassPressScale(0.97f)
+                                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                    .clickable { selectedCategory = cat }
+                                    .testTag("settings_cat_${cat.name.lowercase()}")
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(cat.iconHex)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(cat.title.take(1), color = Color.White, style = textStyles.subhead)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (cat == SettingsCategory.PERMISSIONS) "Permissions (${permState.grantedCount}/5)" else cat.title,
+                                    color = Color.White,
+                                    style = textStyles.subhead,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (rowCats.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                item { Spacer(Modifier.height(92.dp)) }
             }
         } else {
             LazyColumn(
@@ -423,6 +599,15 @@ fun SettingsScreen(
                                 Toast.makeText(
                                     context,
                                     "Pages balanced cleanly (${snapshot.gridColumns}×${snapshot.gridRows})",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            onOrganizeSmartFolders = {
+                                Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                viewModel.organizeAppsIntoSmartFolders()
+                                Toast.makeText(
+                                    context,
+                                    "Apps organized into Smart Liquid Glass Folders",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -842,7 +1027,8 @@ private fun HomeGridPresetsPanel(
     currentRows: Int,
     accent: Color,
     onSelectPreset: (Int, Int) -> Unit,
-    onReflowPages: () -> Unit
+    onReflowPages: () -> Unit,
+    onOrganizeSmartFolders: () -> Unit
 ) {
     val textStyles = LocalGlassTextStyles.current
     Column(
@@ -925,6 +1111,28 @@ private fun HomeGridPresetsPanel(
         ) {
             Text(
                 "Fill Empty Spaces & Balance Pages (${currentCols}×${currentRows})",
+                color = Color.White,
+                style = textStyles.caption1
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassPressScale(0.97f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(accent.copy(alpha = 0.24f))
+                .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOrganizeSmartFolders)
+                .testTag("smart_auto_folders_button")
+                .padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Smart Auto-Folders (Group Apps by Category)",
                 color = Color.White,
                 style = textStyles.caption1
             )

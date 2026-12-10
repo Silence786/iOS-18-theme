@@ -205,6 +205,19 @@ class LauncherViewModel(
         fetchOpenMeteoWeather()
 
         viewModelScope.launch {
+            snapshot
+                .map { it.gridColumns.coerceIn(3, 6) to it.gridRows.coerceIn(4, 8) }
+                .distinctUntilChanged()
+                .collect { (cols, rows) ->
+                    layoutMutex.withLock {
+                        if (homeDao.getAllItemsOnce().isNotEmpty()) {
+                            GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
+                        }
+                    }
+                }
+        }
+
+        viewModelScope.launch {
             val iconSnapshotFlow = snapshot
                 .map { s ->
                     listOf(
@@ -288,6 +301,13 @@ class LauncherViewModel(
             _installedApps.value = deduped
             deduplicateExistingHomeItemsIfNeeded()
             seedInitialLayoutIfEmpty(deduped)
+            layoutMutex.withLock {
+                GridLayoutEngine.normalizeOverflowToSidePages(
+                    homeDao,
+                    snapshot.value.gridColumns,
+                    snapshot.value.gridRows
+                )
+            }
         }
     }
 
@@ -469,30 +489,8 @@ class LauncherViewModel(
         }
     }
 
-    private fun classifyApp(appInfo: ApplicationInfo, label: String): AppCategory {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            when (appInfo.category) {
-                ApplicationInfo.CATEGORY_GAME -> return AppCategory.GAMES
-                ApplicationInfo.CATEGORY_SOCIAL -> return AppCategory.SOCIAL
-                ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppCategory.PRODUCTIVITY
-                ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO -> return AppCategory.ENTERTAINMENT
-                ApplicationInfo.CATEGORY_IMAGE -> return AppCategory.PHOTO_VIDEO
-                ApplicationInfo.CATEGORY_MAPS -> return AppCategory.TRAVEL
-            }
-        }
-        val lower = "${appInfo.packageName} $label".lowercase(Locale.US)
-        return when {
-            listOf("chat", "whatsapp", "telegram", "instagram", "facebook", "discord", "x.", "twitter", "snap").any { lower.contains(it) } -> AppCategory.SOCIAL
-            listOf("game", "pubg", "clash", "minecraft", "roblox", "chess").any { lower.contains(it) } -> AppCategory.GAMES
-            listOf("bank", "pay", "wallet", "cash", "finance", "crypto").any { lower.contains(it) } -> AppCategory.FINANCE
-            listOf("camera", "photo", "gallery", "video", "edit", "lightroom").any { lower.contains(it) } -> AppCategory.PHOTO_VIDEO
-            listOf("music", "spotify", "youtube", "netflix", "twitch", "tv", "player").any { lower.contains(it) } -> AppCategory.ENTERTAINMENT
-            listOf("map", "uber", "lyft", "flight", "hotel", "travel").any { lower.contains(it) } -> AppCategory.TRAVEL
-            listOf("note", "docs", "mail", "gmail", "calendar", "drive", "slack", "office").any { lower.contains(it) } -> AppCategory.PRODUCTIVITY
-            listOf("calc", "clock", "settings", "files", "terminal", "browser", "chrome").any { lower.contains(it) } -> AppCategory.UTILITIES
-            else -> AppCategory.OTHER
-        }
-    }
+    private fun classifyApp(appInfo: ApplicationInfo, label: String): AppCategory =
+        classifyAppCategory(appInfo, label)
 
     fun launchApp(
         packageName: String,
@@ -751,7 +749,7 @@ class LauncherViewModel(
                     return@withLock
                 }
 
-                // Moving across pages: insert onto target page at target's slot and compute clean coordinates
+                // Moving across pages: insert onto target page at target's slot and spill any excess onto side pages
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
                 val allOnTargetPage = all.filter {
                     !it.isDock &&
@@ -765,27 +763,40 @@ class LauncherViewModel(
                     .toMutableList()
 
                 val existingSlots = targetMovable.map { it.cellX to it.cellY }.toMutableList()
-                val nextSlot = GridLayoutEngine.findFirstFreeSlot(allOnTargetPage, cols, rows) ?: run {
-                    val lastSlot = existingSlots.lastOrNull() ?: (0 to -1)
-                    if (lastSlot.first + 1 >= cols) 0 to (lastSlot.second + 1) else (lastSlot.first + 1) to lastSlot.second
-                }
-                existingSlots.add(nextSlot)
+                val nextSlot = GridLayoutEngine.findFirstFreeSlot(allOnTargetPage, cols, rows)
 
                 val tgtIdx = targetMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
                 val insertIdx = (if (insertAfter) tgtIdx + 1 else tgtIdx).coerceIn(0, targetMovable.size)
-                targetMovable.add(
-                    insertIdx,
-                    liveSource.copy(
-                        pageIndex = liveTarget.pageIndex,
-                        isDock = false,
-                        parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
-                    )
+                val sourceToInsert = liveSource.copy(
+                    pageIndex = liveTarget.pageIndex,
+                    isDock = false,
+                    parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
                 )
-                val updatedTargetPage = targetMovable.mapIndexed { idx, item ->
-                    val (cx, cy) = existingSlots[idx]
-                    item.copy(pageIndex = liveTarget.pageIndex, cellX = cx, cellY = cy, isDock = false)
+
+                if (nextSlot != null) {
+                    existingSlots.add(nextSlot)
+                    targetMovable.add(insertIdx, sourceToInsert)
+                    val updatedTargetPage = targetMovable.mapIndexed { idx, item ->
+                        val (cx, cy) = existingSlots[idx]
+                        item.copy(pageIndex = liveTarget.pageIndex, cellX = cx, cellY = cy, isDock = false)
+                    }
+                    homeDao.updateItems(updatedTargetPage)
+                } else {
+                    // Target page is full within cols x rows: insert at target slot and carry last item to side page
+                    targetMovable.add(insertIdx, sourceToInsert)
+                    val updatedOnPage = existingSlots.indices.map { idx ->
+                        val (cx, cy) = existingSlots[idx]
+                        targetMovable[idx].copy(pageIndex = liveTarget.pageIndex, cellX = cx, cellY = cy, isDock = false)
+                    }
+                    val spilledItem = targetMovable.last().copy(
+                        pageIndex = liveTarget.pageIndex + 1,
+                        cellX = -1,
+                        cellY = -1,
+                        isDock = false
+                    )
+                    homeDao.updateItems(updatedOnPage + spilledItem)
+                    GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
                 }
-                homeDao.updateItems(updatedTargetPage)
             }
         }
     }
@@ -821,19 +832,26 @@ class LauncherViewModel(
                         (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
                 }
 
-                // Resolve any collisions by placing movedItem first so it wins (safeX, safeY)
-                val resolved = GridLayoutEngine.resolvePageLayout(listOf(movedItem) + pageOthers, cols, rows)
-                val updates = resolved.mapNotNull { p ->
+                // Resolve any collisions by placing movedItem first so it wins (safeX, safeY) strictly inside cols x rows
+                val resolved = GridLayoutEngine.resolvePageLayoutClamped(listOf(movedItem) + pageOthers, cols, rows)
+                val updates = mutableListOf<HomeItemEntity>()
+                resolved.placed.forEach { p ->
                     if (p.item.id == movedItem.id) {
-                        movedItem.copy(cellX = p.cellX, cellY = p.cellY, spanX = p.spanX, spanY = p.spanY)
+                        updates.add(movedItem.copy(cellX = p.cellX, cellY = p.cellY, spanX = p.spanX, spanY = p.spanY))
                     } else if (p.item.cellX != p.cellX || p.item.cellY != p.cellY) {
-                        p.item.copy(cellX = p.cellX, cellY = p.cellY)
-                    } else null
+                        updates.add(p.item.copy(cellX = p.cellX, cellY = p.cellY))
+                    }
+                }
+                resolved.overflow.forEach { ov ->
+                    updates.add(ov.copy(pageIndex = targetPage + 1, cellX = -1, cellY = -1, isDock = false))
                 }
                 if (updates.isNotEmpty()) {
                     homeDao.updateItems(updates)
                 } else {
                     homeDao.updateItem(movedItem)
+                }
+                if (resolved.overflow.isNotEmpty()) {
+                    GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
                 }
             }
         }
@@ -848,23 +866,30 @@ class LauncherViewModel(
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
                 val (sx, sy) = GridLayoutEngine.itemSpan(liveSource, cols, rows)
 
-                val pageOthers = all.filter {
-                    !it.isDock &&
-                        it.pageIndex == targetPage &&
-                        it.id != liveSource.id &&
-                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                var chosenPage = targetPage.coerceAtLeast(0)
+                var chosenSlot: Pair<Int, Int>? = null
+                for (offset in 0..15) {
+                    val candidatePage = targetPage.coerceAtLeast(0) + offset
+                    val pageOthers = all.filter {
+                        !it.isDock &&
+                            it.pageIndex == candidatePage &&
+                            it.id != liveSource.id &&
+                            (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                    }
+                    val freeSlot = GridLayoutEngine.findFirstFreeSlot(pageOthers, cols, rows, sx, sy)
+                    if (freeSlot != null) {
+                        chosenPage = candidatePage
+                        chosenSlot = freeSlot
+                        break
+                    }
                 }
-
-                val freeSlot = GridLayoutEngine.findFirstFreeSlot(pageOthers, cols, rows, sx, sy)
-                val (nx, ny) = freeSlot ?: run {
-                    val last = pageOthers.maxWithOrNull(compareBy<HomeItemEntity>({ it.cellY }, { it.cellX }))
-                    if (last == null) 0 to 0
-                    else if (last.cellX + 1 >= cols) 0 to (last.cellY + 1)
-                    else (last.cellX + 1) to last.cellY
+                if (homeDao.getPagesOnce().none { it.pageIndex == chosenPage }) {
+                    homeDao.insertPage(PageEntity(pageIndex = chosenPage, hidden = false, sortOrder = chosenPage))
                 }
+                val (nx, ny) = chosenSlot ?: (0 to 0)
                 homeDao.updateItem(
                     liveSource.copy(
-                        pageIndex = targetPage,
+                        pageIndex = chosenPage,
                         cellX = nx,
                         cellY = ny,
                         isDock = false,
@@ -933,6 +958,21 @@ class LauncherViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
                 GridLayoutEngine.reflowAllPages(homeDao, cols, rows)
+            }
+        }
+    }
+
+    fun organizeAppsIntoSmartFolders() {
+        val snap = snapshot.value
+        val categoryMap = _installedApps.value.associate { it.packageName to it.category }
+        viewModelScope.launch(Dispatchers.IO) {
+            layoutMutex.withLock {
+                GridLayoutEngine.organizeIntoSmartFolders(
+                    homeDao = homeDao,
+                    categoryByPackage = categoryMap,
+                    cols = snap.gridColumns,
+                    rows = snap.gridRows
+                )
             }
         }
     }
@@ -1013,26 +1053,36 @@ class LauncherViewModel(
                         it.id != live.id &&
                         (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
                 }
-                val resolved = GridLayoutEngine.resolvePageLayout(listOf(resizedFolder) + pageOthers, cols, rows)
-                val updates = resolved.mapNotNull { p ->
+                val resolved = GridLayoutEngine.resolvePageLayoutClamped(listOf(resizedFolder) + pageOthers, cols, rows)
+                val updates = mutableListOf<HomeItemEntity>()
+                resolved.placed.forEach { p ->
                     when {
-                        p.item.id == resizedFolder.id -> resizedFolder.copy(
-                            cellX = p.cellX,
-                            cellY = p.cellY,
-                            spanX = p.spanX,
-                            spanY = p.spanY
+                        p.item.id == resizedFolder.id -> updates.add(
+                            resizedFolder.copy(
+                                cellX = p.cellX,
+                                cellY = p.cellY,
+                                spanX = p.spanX,
+                                spanY = p.spanY
+                            )
                         )
-                        p.item.cellX != p.cellX || p.item.cellY != p.cellY -> p.item.copy(
-                            cellX = p.cellX,
-                            cellY = p.cellY
+                        p.item.cellX != p.cellX || p.item.cellY != p.cellY -> updates.add(
+                            p.item.copy(
+                                cellX = p.cellX,
+                                cellY = p.cellY
+                            )
                         )
-                        else -> null
                     }
+                }
+                resolved.overflow.forEach { ov ->
+                    updates.add(ov.copy(pageIndex = live.pageIndex + 1, cellX = -1, cellY = -1))
                 }
                 if (updates.isNotEmpty()) {
                     homeDao.updateItems(updates)
                 } else {
                     homeDao.updateItem(resizedFolder)
+                }
+                if (resolved.overflow.isNotEmpty()) {
+                    GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
                 }
             }
         }
@@ -1043,12 +1093,14 @@ class LauncherViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
+                val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+                val rows = snapshot.value.gridRows.coerceIn(4, 8)
                 val children = all.filter { it.parentFolderId == fid && it.id != folderItem.id }
                 val updatedChildren = children.mapIndexed { idx, child ->
                     child.copy(
                         parentFolderId = null,
                         pageIndex = folderItem.pageIndex,
-                        cellX = (folderItem.cellX + idx) % snapshot.value.gridColumns.coerceIn(3, 6),
+                        cellX = (folderItem.cellX + idx) % cols,
                         cellY = folderItem.cellY
                     )
                 }
@@ -1057,6 +1109,7 @@ class LauncherViewModel(
                 }
                 homeDao.deleteItemById(folderItem.id)
                 homeDao.deleteFolder(fid)
+                GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
             }
         }
     }
@@ -1067,16 +1120,29 @@ class LauncherViewModel(
                 val all = homeDao.getAllItemsOnce()
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
-                val onPage = all.filter {
-                    !it.isDock && it.pageIndex == item.pageIndex &&
-                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                var chosenPage = item.pageIndex.coerceAtLeast(0)
+                var slot: Pair<Int, Int>? = null
+                for (offset in 0..15) {
+                    val candidatePage = item.pageIndex.coerceAtLeast(0) + offset
+                    val onPage = all.filter {
+                        !it.isDock && it.pageIndex == candidatePage &&
+                            (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                    }
+                    slot = GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows)
+                    if (slot != null) {
+                        chosenPage = candidatePage
+                        break
+                    }
                 }
-                val slot = GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows)
+                if (homeDao.getPagesOnce().none { it.pageIndex == chosenPage }) {
+                    homeDao.insertPage(PageEntity(pageIndex = chosenPage, hidden = false, sortOrder = chosenPage))
+                }
                 homeDao.updateItem(
                     item.copy(
                         parentFolderId = null,
-                        cellX = slot?.first ?: item.cellX,
-                        cellY = slot?.second ?: item.cellY
+                        pageIndex = chosenPage,
+                        cellX = slot?.first ?: 0,
+                        cellY = slot?.second ?: 0
                     )
                 )
             }
@@ -1089,19 +1155,34 @@ class LauncherViewModel(
                 val all = homeDao.getAllItemsOnce()
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
-                val onPage = all.filter {
-                    !it.isDock && it.pageIndex == pageIndex &&
-                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                val safeSx = spanX.coerceIn(1, cols)
+                val safeSy = spanY.coerceIn(1, rows)
+
+                var chosenPage = pageIndex.coerceAtLeast(0)
+                var slot: Pair<Int, Int>? = null
+                for (offset in 0..15) {
+                    val candidatePage = pageIndex.coerceAtLeast(0) + offset
+                    val onPage = all.filter {
+                        !it.isDock && it.pageIndex == candidatePage &&
+                            (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                    }
+                    slot = GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows, safeSx, safeSy)
+                    if (slot != null) {
+                        chosenPage = candidatePage
+                        break
+                    }
                 }
-                val slot = GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows, spanX, spanY)
+                if (homeDao.getPagesOnce().none { it.pageIndex == chosenPage }) {
+                    homeDao.insertPage(PageEntity(pageIndex = chosenPage, hidden = false, sortOrder = chosenPage))
+                }
                 homeDao.insertItem(
                     HomeItemEntity(
                         type = "WIDGET",
-                        pageIndex = pageIndex,
+                        pageIndex = chosenPage,
                         cellX = slot?.first ?: 0,
                         cellY = slot?.second ?: 0,
-                        spanX = spanX,
-                        spanY = spanY,
+                        spanX = safeSx,
+                        spanY = safeSy,
                         widgetKind = kind
                     )
                 )
@@ -1200,5 +1281,30 @@ class LauncherViewModel(
         71, 73, 75 -> "Snow"
         95, 96, 99 -> "Thunderstorm"
         else -> "Mostly Clear"
+    }
+}
+
+fun classifyAppCategory(appInfo: ApplicationInfo, label: String): AppCategory {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        when (appInfo.category) {
+            ApplicationInfo.CATEGORY_GAME -> return AppCategory.GAMES
+            ApplicationInfo.CATEGORY_SOCIAL -> return AppCategory.SOCIAL
+            ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppCategory.PRODUCTIVITY
+            ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO -> return AppCategory.ENTERTAINMENT
+            ApplicationInfo.CATEGORY_IMAGE -> return AppCategory.PHOTO_VIDEO
+            ApplicationInfo.CATEGORY_MAPS -> return AppCategory.TRAVEL
+        }
+    }
+    val lower = "${appInfo.packageName} $label".lowercase(Locale.US)
+    return when {
+        listOf("chat", "whatsapp", "telegram", "instagram", "facebook", "discord", "x.", "twitter", "snap").any { lower.contains(it) } -> AppCategory.SOCIAL
+        listOf("game", "pubg", "clash", "minecraft", "roblox", "chess").any { lower.contains(it) } -> AppCategory.GAMES
+        listOf("bank", "pay", "wallet", "cash", "finance", "crypto").any { lower.contains(it) } -> AppCategory.FINANCE
+        listOf("camera", "photo", "gallery", "video", "edit", "lightroom").any { lower.contains(it) } -> AppCategory.PHOTO_VIDEO
+        listOf("music", "spotify", "youtube", "netflix", "twitch", "tv", "player").any { lower.contains(it) } -> AppCategory.ENTERTAINMENT
+        listOf("map", "uber", "lyft", "flight", "hotel", "travel").any { lower.contains(it) } -> AppCategory.TRAVEL
+        listOf("note", "docs", "mail", "gmail", "calendar", "drive", "slack", "office").any { lower.contains(it) } -> AppCategory.PRODUCTIVITY
+        listOf("calc", "clock", "settings", "files", "terminal", "browser", "chrome").any { lower.contains(it) } -> AppCategory.UTILITIES
+        else -> AppCategory.OTHER
     }
 }

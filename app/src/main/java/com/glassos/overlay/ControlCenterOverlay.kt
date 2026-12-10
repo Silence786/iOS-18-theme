@@ -1,11 +1,14 @@
 package com.glassos.overlay
 
+import android.app.Activity
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
@@ -99,6 +102,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.glassos.data.SettingsStore
@@ -125,6 +129,8 @@ fun ControlCenterOverlay(
     activeTiles: List<String>,
     settingsStore: SettingsStore,
     useInternalBlurBackdrop: Boolean = true,
+    guestModeEnabled: Boolean = false,
+    onRequestExitGuestMode: (() -> Unit)? = null,
     onOpenStandBy: (() -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null,
     onClose: () -> Unit
@@ -167,12 +173,23 @@ fun ControlCenterOverlay(
         }
     }
 
+    var canWriteSystemSettings by remember { mutableStateOf(Settings.System.canWrite(context)) }
     var brightnessFraction by remember {
         mutableFloatStateOf(
             runCatching {
-                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
-            }.getOrDefault(0.65f)
+                (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) - 1) / 254f
+            }.getOrDefault(0.65f).coerceIn(0.02f, 1f)
         )
+    }
+    LifecycleResumeEffect(Unit) {
+        canWriteSystemSettings = Settings.System.canWrite(context)
+        val cur = runCatching {
+            (Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) - 1) / 254f
+        }.getOrNull()
+        if (cur != null) {
+            brightnessFraction = cur.coerceIn(0.02f, 1f)
+        }
+        onPauseOrDispose {}
     }
     var torchOn by remember { mutableStateOf(false) }
 
@@ -471,16 +488,12 @@ fun ControlCenterOverlay(
                     label = "Brightness",
                     fraction = brightnessFraction,
                     icon = if (brightnessFraction > 0.45f) Icons.Rounded.BrightnessHigh else Icons.Rounded.BrightnessLow,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("cc_brightness_bar"),
                     onFractionChange = { v ->
                         brightnessFraction = v
-                        if (Settings.System.canWrite(context)) {
-                            Settings.System.putInt(
-                                context.contentResolver,
-                                Settings.System.SCREEN_BRIGHTNESS,
-                                (v * 255).toInt().coerceIn(5, 255)
-                            )
-                        }
+                        val writable = Settings.System.canWrite(context)
+                        canWriteSystemSettings = writable
+                        applyScreenBrightness(context, v, writable)
                     }
                 )
 
@@ -494,12 +507,53 @@ fun ControlCenterOverlay(
                     label = "Volume",
                     fraction = volumeFraction,
                     icon = volIcon,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("cc_volume_bar"),
                     onFractionChange = { v ->
                         volumeFraction = v
                         LiquidGlassVolumeHudState.setVolumeFromTouch(context, v)
                     }
                 )
+            }
+
+            if (!canWriteSystemSettings) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassPressScale(0.97f)
+                        .liquidGlass(
+                            cornerRadius = GlassRadii.large,
+                            tintLevel = GlassTintLevel.THIN,
+                            accentTint = Color(0xFFFFD60A),
+                            useLiveBlur = false
+                        )
+                        .clickable {
+                            openIntent(
+                                context,
+                                Intent(
+                                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
+                        .testTag("cc_grant_write_settings")
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.BrightnessHigh, contentDescription = null, tint = Color(0xFFFFD60A), modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Tap to allow System Brightness control",
+                            color = Color.White,
+                            style = textStyles.caption1
+                        )
+                    }
+                    Text("Allow", color = Color(0xFFFFD60A), style = textStyles.caption1, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             // Quick Action Tiles Grid (iOS / Compact / Wide)
@@ -574,8 +628,10 @@ fun ControlCenterOverlay(
                                         }
                                     },
                                     onLongClick = {
-                                        Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
-                                        openPanelOrSettings(context, Settings.ACTION_SETTINGS)
+                                        if (!guestModeEnabled) {
+                                            Haptics.perform(view, Haptics.Type.LONG_PRESS, snapshot.hapticStrength)
+                                            openPanelOrSettings(context, Settings.ACTION_SETTINGS)
+                                        }
                                     }
                                 )
                                 .padding(horizontal = 12.dp),
@@ -592,7 +648,33 @@ fun ControlCenterOverlay(
                 }
             }
 
-            if (onOpenStandBy != null || onOpenVault != null) {
+            if (guestModeEnabled && onRequestExitGuestMode != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .glassPressScale(0.95f)
+                        .liquidGlass(
+                            cornerRadius = GlassRadii.large,
+                            tintLevel = GlassTintLevel.REGULAR,
+                            accentTint = Color(0xFFBF5AF2),
+                            useLiveBlur = false
+                        )
+                        .clickable {
+                            Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                            onClose()
+                            onRequestExitGuestMode()
+                        }
+                        .testTag("cc_exit_guest_mode_btn")
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = "Exit Guest Mode", tint = Color(0xFFBF5AF2), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Exit Guest Mode (PIN)", color = Color.White, style = textStyles.headline, maxLines = 1)
+                }
+            } else if (onOpenStandBy != null || onOpenVault != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -817,5 +899,43 @@ private fun dispatchMediaKey(audioManager: AudioManager?, keyCode: Int) {
         val now = android.os.SystemClock.uptimeMillis()
         audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
         audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var cur: Context? = this
+    while (cur is ContextWrapper) {
+        if (cur is Activity) return cur
+        cur = cur.baseContext
+    }
+    return null
+}
+
+private fun applyScreenBrightness(context: Context, fraction: Float, canWriteSystem: Boolean) {
+    val clamped = fraction.coerceIn(0.02f, 1.0f)
+    if (canWriteSystem) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mode = Settings.System.getInt(
+                resolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            if (mode != Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) {
+                Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+            }
+            val systemVal = (clamped * 254f + 1f).roundToInt().coerceIn(1, 255)
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, systemVal)
+        }
+    }
+    // Also update the host window brightness immediately so visual response is instant
+    context.findActivity()?.window?.let { win ->
+        win.attributes = win.attributes.apply {
+            screenBrightness = if (canWriteSystem) -1f else clamped
+        }
     }
 }

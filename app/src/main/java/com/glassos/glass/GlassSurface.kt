@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 val LocalThemeSnapshot = compositionLocalOf { ThemeSnapshot() }
@@ -62,8 +63,11 @@ fun GlassThemeProvider(
         )
     }
 
-    LaunchedEffect(snapshot.tiltSheenEnabled) {
+    LifecycleResumeEffect(snapshot.tiltSheenEnabled) {
         if (snapshot.tiltSheenEnabled) engine.startSensorsIfAvailable() else engine.stopSensors()
+        onPauseOrDispose {
+            engine.stopSensors()
+        }
     }
 
     val isDark = snapshot.isDarkResolved(isSystemInDarkTheme())

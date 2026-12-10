@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -12,6 +13,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.glassos.glass.ThemeSnapshot
 import com.glassos.util.Logger
+import com.glassos.vault.SpeedDialContact
 import com.glassos.vault.VaultPinHasher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,9 @@ class SettingsStore(private val context: Context) {
     private val KEY_LOCKED_APPS = stringPreferencesKey("locked_apps_csv")
     private val KEY_NOTES_WIDGET = stringPreferencesKey("notes_widget_text")
     private val KEY_MARKETPLACE_URL = stringPreferencesKey("theme_marketplace_url")
+    private val KEY_GUEST_MODE_ENABLED = booleanPreferencesKey("guest_mode_enabled")
+    private val KEY_GUEST_ALLOWED_APPS = stringPreferencesKey("guest_allowed_apps_csv")
+    private val KEY_SPEED_DIAL_JSON = stringPreferencesKey("speed_dial_contacts_json")
 
     private val bootPrefs: SharedPreferences by lazy {
         context.getSharedPreferences("glassos_boot_flags", Context.MODE_PRIVATE)
@@ -86,6 +91,15 @@ class SettingsStore(private val context: Context) {
 
     private val _lockedApps = MutableStateFlow<Set<String>>(emptySet())
     val lockedApps: StateFlow<Set<String>> = _lockedApps.asStateFlow()
+
+    private val _guestModeEnabled = MutableStateFlow(false)
+    val guestModeEnabled: StateFlow<Boolean> = _guestModeEnabled.asStateFlow()
+
+    private val _guestAllowedApps = MutableStateFlow<Set<String>>(emptySet())
+    val guestAllowedApps: StateFlow<Set<String>> = _guestAllowedApps.asStateFlow()
+
+    private val _speedDialContacts = MutableStateFlow<List<SpeedDialContact>>(emptyList())
+    val speedDialContacts: StateFlow<List<SpeedDialContact>> = _speedDialContacts.asStateFlow()
 
     private val _notesWidgetText = MutableStateFlow("Tap to jot a quick note…")
     val notesWidgetText: StateFlow<String> = _notesWidgetText.asStateFlow()
@@ -155,6 +169,13 @@ class SettingsStore(private val context: Context) {
                 prefs[KEY_ACTIVE_CC_TILES]?.let { csv ->
                     val list = csv.split(",").filter { it.isNotBlank() }
                     if (list.isNotEmpty()) _ccTiles.value = list
+                }
+                _guestModeEnabled.value = prefs[KEY_GUEST_MODE_ENABLED] ?: false
+                prefs[KEY_GUEST_ALLOWED_APPS]?.let { csv ->
+                    _guestAllowedApps.value = csv.split(",").filter { it.isNotBlank() }.toSet()
+                }
+                prefs[KEY_SPEED_DIAL_JSON]?.let { rawSd ->
+                    _speedDialContacts.value = decodeSpeedDialJson(rawSd)
                 }
             }
         }
@@ -243,6 +264,68 @@ class SettingsStore(private val context: Context) {
         _ccTiles.value = tiles
         scope.launch {
             context.glassDataStore.edit { it[KEY_ACTIVE_CC_TILES] = tiles.joinToString(",") }
+        }
+    }
+
+    fun setGuestModeEnabled(enabled: Boolean) {
+        _guestModeEnabled.value = enabled
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_GUEST_MODE_ENABLED] = enabled }
+        }
+    }
+
+    fun toggleGuestAllowedApp(packageName: String) {
+        val next = _guestAllowedApps.value.toMutableSet().apply {
+            if (!add(packageName)) remove(packageName)
+        }
+        _guestAllowedApps.value = next
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_GUEST_ALLOWED_APPS] = next.joinToString(",") }
+        }
+    }
+
+    fun setGuestAllowedApps(packages: Set<String>) {
+        _guestAllowedApps.value = packages
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_GUEST_ALLOWED_APPS] = packages.joinToString(",") }
+        }
+    }
+
+    fun upsertSpeedDialContact(contact: SpeedDialContact) {
+        val updated = (_speedDialContacts.value.filterNot { it.slotIndex == contact.slotIndex } + contact)
+            .sortedBy { it.slotIndex }
+        _speedDialContacts.value = updated
+        val encoded = json.encodeToString(updated)
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_SPEED_DIAL_JSON] = encoded }
+        }
+    }
+
+    fun removeSpeedDialContact(slotIndex: Int) {
+        val updated = _speedDialContacts.value.filterNot { it.slotIndex == slotIndex }
+        _speedDialContacts.value = updated
+        val encoded = json.encodeToString(updated)
+        scope.launch {
+            context.glassDataStore.edit { it[KEY_SPEED_DIAL_JSON] = encoded }
+        }
+    }
+
+    companion object {
+        private val speedDialJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = false
+        }
+
+        fun encodeSpeedDialJson(list: List<SpeedDialContact>): String =
+            speedDialJson.encodeToString(list)
+
+        fun decodeSpeedDialJson(raw: String): List<SpeedDialContact> = try {
+            speedDialJson.decodeFromString<List<SpeedDialContact>>(raw)
+                .filter { it.slotIndex in 0..3 && it.phone.isNotBlank() }
+                .sortedBy { it.slotIndex }
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 

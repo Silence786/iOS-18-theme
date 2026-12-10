@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.ContactsContract
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,11 +16,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,6 +68,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -82,14 +89,17 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -114,6 +124,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -159,6 +170,8 @@ import com.glassos.glass.liquidGlass
 import com.glassos.overlay.DynamicIslandPill
 import com.glassos.overlay.LockScreenActivity
 import com.glassos.util.Haptics
+import com.glassos.vault.SpeedDialAction
+import com.glassos.vault.SpeedDialContact
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -438,6 +451,13 @@ fun HomeScreen(
     onLaunchShortcut: (android.content.pm.ShortcutInfo) -> Unit,
     getAppShortcuts: (String) -> List<android.content.pm.ShortcutInfo>,
     onCustomizeAppItem: (HomeItemEntity, String?, IconStyle?, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    speedDialContacts: List<SpeedDialContact> = emptyList(),
+    onSaveSpeedDialContact: (SpeedDialContact) -> Unit = {},
+    onRemoveSpeedDialContact: (Int) -> Unit = {},
+    onOrganizeSmartFolders: () -> Unit = {},
+    guestModeEnabled: Boolean = false,
+    guestAllowedApps: Set<String> = emptySet(),
+    onRequestExitGuestMode: () -> Unit = {},
     renderQuickActionOverlayInternally: Boolean = false
 ) {
     val context = LocalContext.current
@@ -450,6 +470,7 @@ fun HomeScreen(
     val latestEditMode = rememberUpdatedState(isEditMode)
     var isCornerResizing by remember { mutableStateOf(false) }
 
+    var editingSpeedDialSlot by remember { mutableStateOf<Pair<Int, SpeedDialContact?>?>(null) }
     var defaultBannerDismissed by rememberSaveable { mutableStateOf(false) }
     var startupPopupDismissed by rememberSaveable { mutableStateOf(false) }
 
@@ -466,38 +487,42 @@ fun HomeScreen(
         animationSpec = tween(220),
         label = "home_entrance_alpha"
     )
-    var rawVerticalPull by remember { mutableFloatStateOf(0f) }
-    val smoothVerticalPull by animateFloatAsState(
-        targetValue = rawVerticalPull,
-        animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
-        label = "home_swipe_pull"
-    )
     val swipeBounceNudge = remember { Animatable(0f) }
 
     val visiblePages = remember(pages) {
         pages.filter { !it.hidden }.ifEmpty { listOf(PageEntity(0)) }
     }
-    val totalPagerPages = visiblePages.size + if (snapshot.showAppLibrary) 1 else 0
-    val pagerState = rememberPagerState(pageCount = { totalPagerPages })
+    // Page 0 = Google (-1 panel), Pages 1..N = Home pages, Last (optional) = App Library
+    val totalPagerPages = 1 + visiblePages.size + if (snapshot.showAppLibrary) 1 else 0
+    val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPagerPages })
 
-    // Memoize lookups so scrolling & dragging run at 60/120fps without allocations; filter hidden Vault apps everywhere
+    // Memoize lookups so scrolling & dragging run at 60/120fps without allocations; filter hidden Vault & non-Guest apps everywhere
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
     val foldersById = remember(folders) { folders.associateBy { it.id } }
-    val dockItems = remember(homeItems, hiddenApps) {
-        homeItems.filter { it.isDock && !hiddenApps.contains(it.packageName) }
+    val effectiveHiddenApps = remember(hiddenApps, guestModeEnabled, guestAllowedApps, installedApps) {
+        if (!guestModeEnabled) hiddenApps
+        else hiddenApps + installedApps
+            .filterNot { guestAllowedApps.contains(it.packageName) }
+            .map { it.packageName }
     }
-    val gridItemsByPage = remember(homeItems, hiddenApps) {
+    val dockItems = remember(homeItems, effectiveHiddenApps) {
+        homeItems.filter { it.isDock && !effectiveHiddenApps.contains(it.packageName) }
+    }
+    val folderChildrenMap = remember(homeItems, effectiveHiddenApps) {
         homeItems
-            .filter {
-                !it.isDock &&
-                    (it.type == "FOLDER" || (it.parentFolderId == null && !hiddenApps.contains(it.packageName)))
+            .filter { it.type != "FOLDER" && it.parentFolderId != null && !effectiveHiddenApps.contains(it.packageName) }
+            .groupBy { it.parentFolderId!! }
+    }
+    val gridItemsByPage = remember(homeItems, effectiveHiddenApps, guestModeEnabled, folderChildrenMap) {
+        homeItems
+            .filter { item ->
+                !item.isDock && when (item.type) {
+                    "FOLDER" -> !guestModeEnabled || folderChildrenMap[item.parentFolderId].orEmpty().isNotEmpty()
+                    "WIDGET" -> true
+                    else -> item.parentFolderId == null && !effectiveHiddenApps.contains(item.packageName)
+                }
             }
             .groupBy { it.pageIndex }
-    }
-    val folderChildrenMap = remember(homeItems, hiddenApps) {
-        homeItems
-            .filter { it.type != "FOLDER" && it.parentFolderId != null && !hiddenApps.contains(it.packageName) }
-            .groupBy { it.parentFolderId!! }
     }
 
     // Keep jiggle animation inside State<Float> read only during draw/graphicsLayer pass (zero per-frame recomposition!)
@@ -524,15 +549,31 @@ fun HomeScreen(
     val itemBoundsMap = remember { mutableStateMapOf<Long, Rect>() }
     val pageGridMetricsMap = remember { mutableStateMapOf<Int, Triple<Rect, Float, Float>>() }
 
-    val activePageIndex = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
-    val activePageItems = gridItemsByPage[activePageIndex].orEmpty()
+    // Auto-settle safeguard: if a page swipe is ever interrupted mid-way, snap smoothly to the settled page (zero recomposition)
+    LaunchedEffect(draggingItem?.id, isCornerResizing) {
+        if (draggingItem == null && !isCornerResizing) {
+            snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
+                if (!scrolling && abs(pagerState.currentPageOffsetFraction) > 0.01f) {
+                    pagerState.animateScrollToPage(pagerState.currentPage)
+                }
+            }
+        }
+    }
 
     val gridCols = snapshot.gridColumns.coerceIn(3, 6)
     val gridRows = snapshot.gridRows.coerceIn(4, 8)
     val edgeThresholdPx = with(density) { 42.dp.toPx() }
+    val placedItemsByPage = remember(gridItemsByPage, visiblePages, gridCols, gridRows) {
+        visiblePages.associate { page ->
+            val pageItems = gridItemsByPage[page.pageIndex].orEmpty()
+            page.pageIndex to GridLayoutEngine.resolvePageLayout(pageItems, gridCols, gridRows)
+        }
+    }
 
     fun findDropTarget(dragged: HomeItemEntity, posInRoot: Offset): DragDropHit? {
-        val pageNum = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
+        val homeIdx = pagerState.currentPage - 1
+        if (homeIdx !in visiblePages.indices) return null
+        val pageNum = visiblePages[homeIdx].pageIndex
         val currentPageItems = gridItemsByPage[pageNum].orEmpty()
         val candidates = (currentPageItems + dockItems).distinctBy { it.id }
         for (candidate in candidates) {
@@ -570,9 +611,9 @@ fun HomeScreen(
     }
 
     fun computeEmptyCell(posInRoot: Offset): Pair<Int, Int>? {
-        val curPage = pagerState.currentPage
-        if (curPage >= visiblePages.size) return null
-        val pageNum = visiblePages.getOrNull(curPage)?.pageIndex ?: return null
+        val homeIdx = pagerState.currentPage - 1
+        if (homeIdx !in visiblePages.indices) return null
+        val pageNum = visiblePages[homeIdx].pageIndex
         val (gridRect, colPitch, rowPitch) = pageGridMetricsMap[pageNum] ?: return null
         if (!gridRect.inflate(56f).contains(posInRoot) || colPitch <= 0f || rowPitch <= 0f) {
             return null
@@ -592,7 +633,7 @@ fun HomeScreen(
     var currentDropHit by remember { mutableStateOf<DragDropHit?>(null) }
     var hoveredEmptyCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    LaunchedEffect(draggingItem?.id, pagerState.currentPage, gridCols, gridRows) {
+    LaunchedEffect(draggingItem?.id, gridCols, gridRows) {
         val dragged = draggingItem
         if (dragged == null) {
             edgeDirection = 0
@@ -600,11 +641,11 @@ fun HomeScreen(
             hoveredEmptyCell = null
             return@LaunchedEffect
         }
-        snapshotFlow { dragFingerPosState.value }
+        snapshotFlow { dragFingerPosState.value to pagerState.currentPage }
             .distinctUntilChanged { a, b ->
-                abs(a.x - b.x) < 4f && abs(a.y - b.y) < 4f
+                a.second == b.second && abs(a.first.x - b.first.x) < 4f && abs(a.first.y - b.first.y) < 4f
             }
-            .collect { pos ->
+            .collect { (pos, _) ->
                 val localX = pos.x - rootOrigin.x
                 val nextEdge = if (rootWidthPx <= 0f) 0 else when {
                     localX < edgeThresholdPx -> -1
@@ -622,13 +663,15 @@ fun HomeScreen(
             }
     }
 
-    LaunchedEffect(edgeDirection, draggingItem?.id, pagerState.currentPage) {
-        if (edgeDirection != 0 && draggingItem != null) {
+    LaunchedEffect(edgeDirection, draggingItem?.id) {
+        while (edgeDirection != 0 && draggingItem != null) {
             delay(420L)
-            val targetPage = (pagerState.currentPage + edgeDirection).coerceIn(0, visiblePages.size - 1)
+            val targetPage = (pagerState.currentPage + edgeDirection).coerceIn(1, visiblePages.size)
             if (targetPage != pagerState.currentPage) {
                 Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
                 pagerState.animateScrollToPage(targetPage)
+            } else {
+                break
             }
         }
     }
@@ -637,7 +680,9 @@ fun HomeScreen(
         val d = draggingItem ?: return
         val dropPos = dragFingerPosState.value
         val curPagerIdx = pagerState.currentPage
-        val targetPageNum = visiblePages.getOrNull(curPagerIdx)?.pageIndex ?: d.pageIndex
+        val homeIdx = curPagerIdx - 1
+        val homePageActive = homeIdx in visiblePages.indices
+        val targetPageNum = visiblePages.getOrNull(homeIdx)?.pageIndex ?: d.pageIndex
         val hit = findDropTarget(d, dropPos)
         when (hit?.action) {
             DragDropAction.CREATE_FOLDER -> {
@@ -660,7 +705,6 @@ fun HomeScreen(
                 onReorderOrMoveItem(d, hit.target, true)
             }
             null -> {
-                val homePageActive = curPagerIdx < visiblePages.size
                 val targetCell = computeEmptyCell(dropPos)
                 if (homePageActive && targetCell != null) {
                     Haptics.perform(view, Haptics.Type.TICK, snapshot.hapticStrength)
@@ -707,12 +751,12 @@ fun HomeScreen(
                 if (snapshot.swipeDownNotificationShade) onOpenNotificationShade()
             },
             onSwipeDownRight = onOpenControlCenter,
-            onSwipeDownCenter = { onSetSearchOpen(true) },
+            onSwipeDownCenter = { },
             onSwipeUp = {
                 scope.launch {
-                    pagerState.animateScrollToPage(0)
+                    pagerState.animateScrollToPage(1)
                     if (!snapshot.reduceMotion) {
-                        swipeBounceNudge.animateTo(-18f, tween(95))
+                        swipeBounceNudge.animateTo(-14f, tween(95))
                         swipeBounceNudge.animateTo(0f, GlassMotion.bouncy(false))
                     }
                 }
@@ -720,35 +764,27 @@ fun HomeScreen(
             onDoubleTapEmpty = {
                 if (snapshot.doubleTapToLock) onDoubleTapLock()
             },
-            onPinchIn = { onSetEditMode(true) },
+            onPinchIn = { if (!guestModeEnabled) onSetEditMode(true) },
             onLongPressEmpty = {
+                if (guestModeEnabled) return@GestureDetectorHost
                 if (resizingFolderItemId != null) {
                     onSetResizingFolderItemId(null)
                 } else {
                     onSetEditMode(!isEditMode)
                 }
             },
-            onVerticalDragDelta = { dy ->
-                if (!snapshot.reduceMotion) {
-                    rawVerticalPull = (dy * 0.30f).coerceIn(-46f, 46f)
-                }
-            },
-            onVerticalDragEnd = {
-                rawVerticalPull = 0f
-            },
             isTouchBlockedByChild = {
-                touchGuard.isChildPressed || draggingItem != null || isCornerResizing || resizingFolderItemId != null
+                val onHomeGridPage = pagerState.currentPage in 1..visiblePages.size
+                !onHomeGridPage || touchGuard.isChildPressed || draggingItem != null || isCornerResizing || resizingFolderItemId != null
             }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val pullOffset = smoothVerticalPull + swipeBounceNudge.value
-                        val pullScale = (1f - abs(pullOffset) * 0.0007f).coerceIn(0.95f, 1f)
-                        translationY = pullOffset
-                        scaleX = entranceScale * pullScale
-                        scaleY = entranceScale * pullScale
+                        translationY = swipeBounceNudge.value
+                        scaleX = entranceScale
+                        scaleY = entranceScale
                         alpha = entranceAlpha
                     }
             ) {
@@ -863,7 +899,7 @@ fun HomeScreen(
                             }
 
                             DynamicIslandPill(
-                                isLockedMode = false,
+                                isLockedMode = guestModeEnabled,
                                 onOpenControlCenter = onOpenControlCenter,
                                 onOpenLockScreen = {
                                     context.launchGlassActivity(Intent(context, LockScreenActivity::class.java))
@@ -910,7 +946,39 @@ fun HomeScreen(
                     }
                 }
 
-                if (!isEditMode && draggingItem == null) {
+                if (guestModeEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .glassPressScale(0.97f)
+                            .liquidGlass(
+                                cornerRadius = GlassRadii.large,
+                                tintLevel = GlassTintLevel.REGULAR,
+                                accentTint = Color(0xFFBF5AF2),
+                                useLiveBlur = false
+                            )
+                            .clickable { onRequestExitGuestMode() }
+                            .testTag("guest_mode_exit_pill")
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color(0xFFBF5AF2), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Guest Mode Active · Allowed Apps Only", color = Color.White, style = textStyles.caption1)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFFBF5AF2))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text("Exit (PIN)", color = Color.White, style = textStyles.caption2)
+                        }
+                    }
+                } else if (!isEditMode && draggingItem == null) {
                     // One-tap banner to apply Silence iOS 18 as phone's true default HOME launcher
                     AnimatedVisibility(visible = !isDefaultLauncher && !defaultBannerDismissed) {
                         Row(
@@ -1030,19 +1098,32 @@ fun HomeScreen(
                     }
                 }
 
+                val pagerFlingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    pagerSnapDistance = PagerSnapDistance.atMost(1),
+                    snapPositionalThreshold = 0.32f,
+                    snapAnimationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = 0.90f
+                    )
+                )
+
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
                     userScrollEnabled = draggingItem == null && !isCornerResizing,
+                    flingBehavior = pagerFlingBehavior,
+                    key = { pageIdx ->
+                        when {
+                            pageIdx == 0 -> "google_feed_page"
+                            snapshot.showAppLibrary && pageIdx == totalPagerPages - 1 -> "app_library_page"
+                            else -> "home_page_${visiblePages.getOrNull(pageIdx - 1)?.pageIndex ?: (pageIdx - 1)}"
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) { pageIdx ->
-                    val pageOffset = ((pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction)
-                    val absOffset = abs(pageOffset).coerceIn(0f, 1f)
-                    val pageScale = if (snapshot.reduceMotion) 1f else 1f - absOffset * 0.05f
-                    val pageAlpha = 1f - absOffset * 0.25f
-
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1056,6 +1137,10 @@ fun HomeScreen(
                                 } else mod
                             }
                             .graphicsLayer {
+                                val pageOffset = (pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction
+                                val absOffset = abs(pageOffset).coerceIn(0f, 1f)
+                                val pageScale = if (snapshot.reduceMotion) 1f else 1f - absOffset * 0.03f
+                                val pageAlpha = 1f - absOffset * 0.14f
                                 scaleX = pageScale
                                 scaleY = pageScale
                                 alpha = pageAlpha
@@ -1065,26 +1150,29 @@ fun HomeScreen(
                         val rowSpacing = if (compactPage) 7.dp else 11.dp
                         val widgetUnitDp = if (compactPage) 58 else 70
 
-                        if (snapshot.showAppLibrary && pageIdx == totalPagerPages - 1) {
+                        if (pageIdx == 0) {
+                            GoogleFeedPage(
+                                pagerState = pagerState,
+                                onReturnHome = {
+                                    scope.launch { pagerState.animateScrollToPage(1) }
+                                }
+                            )
+                        } else if (snapshot.showAppLibrary && pageIdx == totalPagerPages - 1) {
                             AppLibraryScreen(
                                 installedApps = installedApps,
-                                hiddenPackages = hiddenApps,
+                                hiddenPackages = effectiveHiddenApps,
                                 lockedPackages = lockedApps,
                                 iconBitmaps = iconBitmaps,
                                 onLaunchApp = { app -> onLaunchApp(app, null) },
-                                onAddToHome = { app ->
-                                    onAddAppFromLibraryToHome?.invoke(app, activePageIndex)
+                                onAddToHome = if (guestModeEnabled) null else { app ->
+                                    val targetPage = visiblePages.lastOrNull()?.pageIndex ?: 0
+                                    onAddAppFromLibraryToHome?.invoke(app, targetPage)
                                 }
                             )
                         } else {
-                            val pageNumber = visiblePages.getOrNull(pageIdx)?.pageIndex ?: 0
-                            val itemsOnPage = gridItemsByPage[pageNumber].orEmpty()
-                            val placedItems = remember(itemsOnPage, gridCols, gridRows) {
-                                GridLayoutEngine.resolvePageLayout(itemsOnPage, gridCols, gridRows)
-                            }
-                            val maxRowEnd = remember(placedItems, gridRows) {
-                                (placedItems.maxOfOrNull { it.cellY + it.spanY } ?: gridRows).coerceAtLeast(gridRows)
-                            }
+                            val homeIdx = (pageIdx - 1).coerceIn(0, visiblePages.lastIndex)
+                            val pageNumber = visiblePages.getOrNull(homeIdx)?.pageIndex ?: 0
+                            val placedItems = placedItemsByPage[pageNumber].orEmpty()
 
                             val hPad = 14.dp
                             val colGap = if (gridCols >= 5) 6.dp else 10.dp
@@ -1101,14 +1189,12 @@ fun HomeScreen(
                                 (cellH - labelReserveDp - 2.dp).coerceAtLeast(24.dp),
                                 (cellW - 4.dp).coerceAtLeast(24.dp)
                             )
-                            val totalGridHeight = cellH * maxRowEnd + rowGap * (maxRowEnd - 1)
+                            val totalGridHeight = cellH * gridRows + rowGap * (gridRows - 1)
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .let { mod ->
-                                        if (maxRowEnd > gridRows) mod.verticalScroll(rememberScrollState()) else mod
-                                    }
+                                    .clipToBounds()
                                     .padding(horizontal = hPad, vertical = 4.dp)
                             ) {
                                 Box(
@@ -1124,8 +1210,10 @@ fun HomeScreen(
                                         }
                                 ) {
                                     // Highlight hovered empty cell anywhere on the full-height page
-                                    val activeEmptyCell = hoveredEmptyCell
-                                    if (draggingItem != null && pageNumber == activePageIndex && activeEmptyCell != null) {
+                                    if (draggingItem != null) {
+                                        val activeEmptyCell = hoveredEmptyCell
+                                        val currentHoveredPageNum = visiblePages.getOrNull(pagerState.currentPage - 1)?.pageIndex ?: -1
+                                        if (pageNumber == currentHoveredPageNum && activeEmptyCell != null) {
                                         val (hx, hy) = activeEmptyCell
                                         Box(
                                             modifier = Modifier
@@ -1138,6 +1226,7 @@ fun HomeScreen(
                                                 .background(Color.White.copy(alpha = 0.14f))
                                                 .border(1.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(GlassRadii.medium))
                                         )
+                                        }
                                     }
 
                                     for (placed in placedItems) {
@@ -1148,24 +1237,32 @@ fun HomeScreen(
                                             val isHovered = currentDropHit?.target?.id == item.id
                                             val targetHoverAction = if (isHovered) currentDropHit?.action else null
 
-                                            val editItemScale by animateFloatAsState(
-                                                targetValue = when (targetHoverAction) {
-                                                    DragDropAction.CREATE_FOLDER, DragDropAction.ADD_TO_FOLDER -> 1.13f
-                                                    DragDropAction.MOVE_BEFORE, DragDropAction.MOVE_AFTER -> 0.94f
-                                                    null -> if (isEditMode) 0.95f else 1f
-                                                },
-                                                animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
-                                                label = "edit_item_scale_${item.id}"
-                                            )
-                                            val nudgeOffsetPx by animateFloatAsState(
-                                                targetValue = when (targetHoverAction) {
-                                                    DragDropAction.MOVE_BEFORE -> with(density) { 10.dp.toPx() }
-                                                    DragDropAction.MOVE_AFTER -> with(density) { -10.dp.toPx() }
-                                                    else -> 0f
-                                                },
-                                                animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
-                                                label = "nudge_${item.id}"
-                                            )
+                                            val activeEditOrDrag = isEditMode || draggingItem != null
+                                            val editItemScale = if (activeEditOrDrag) {
+                                                val animatedScale by animateFloatAsState(
+                                                    targetValue = when (targetHoverAction) {
+                                                        DragDropAction.CREATE_FOLDER, DragDropAction.ADD_TO_FOLDER -> 1.13f
+                                                        DragDropAction.MOVE_BEFORE, DragDropAction.MOVE_AFTER -> 0.94f
+                                                        null -> if (isEditMode) 0.95f else 1f
+                                                    },
+                                                    animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
+                                                    label = "edit_item_scale_${item.id}"
+                                                )
+                                                animatedScale
+                                            } else 1f
+
+                                            val nudgeOffsetPx = if (activeEditOrDrag) {
+                                                val animatedNudge by animateFloatAsState(
+                                                    targetValue = when (targetHoverAction) {
+                                                        DragDropAction.MOVE_BEFORE -> with(density) { 10.dp.toPx() }
+                                                        DragDropAction.MOVE_AFTER -> with(density) { -10.dp.toPx() }
+                                                        else -> 0f
+                                                    },
+                                                    animationSpec = GlassMotion.snappy(snapshot.reduceMotion),
+                                                    label = "nudge_${item.id}"
+                                                )
+                                                animatedNudge
+                                            } else 0f
 
                                             val itemW = cellW * placed.spanX + colGap * (placed.spanX - 1)
                                             val itemH = cellH * placed.spanY + rowGap * (placed.spanY - 1)
@@ -1204,6 +1301,12 @@ fun HomeScreen(
                                                                 weatherState = weatherState,
                                                                 notesText = notesText,
                                                                 onNotesChange = onNotesChange,
+                                                                speedDialContacts = speedDialContacts,
+                                                                onSpeedDialSlotClick = { slotIdx, existing ->
+                                                                    if (!guestModeEnabled) {
+                                                                        editingSpeedDialSlot = slotIdx to existing
+                                                                    }
+                                                                },
                                                                 modifier = Modifier.fillMaxSize()
                                                             )
                                                             androidx.compose.animation.AnimatedVisibility(
@@ -1461,72 +1564,50 @@ fun HomeScreen(
                     }
                 }
 
-                // Animated Page Indicator Pill + Spotlight Search Pill
-                if (!snapshot.showAppLibrary || pagerState.currentPage < totalPagerPages - 1) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .glassPressScale(0.95f)
-                                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
-                                .combinedClickable(
-                                    onClick = { onSetSearchOpen(true) },
-                                    onLongClick = { onSetPageOverviewOpen(true) }
-                                )
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Spotlight Search", tint = Color.White, modifier = Modifier.size(12.dp))
-                            for (i in 0 until visiblePages.size) {
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (i == pagerState.currentPage) 16.dp else 6.dp,
-                                    animationSpec = GlassMotion.bouncy(snapshot.reduceMotion),
-                                    label = "dot_w_$i"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(dotWidth)
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = if (i == pagerState.currentPage) 0.95f else 0.4f))
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Floating Glass Dock (supports long-press menu AND long-press + drag onto Home Grid or reorder)
-                Dock(
-                    dockItems = dockItems,
-                    installedApps = installedApps,
-                    iconBitmaps = iconBitmaps,
-                    isEditMode = isEditMode,
-                    notificationCounts = notificationCounts,
-                    onAppClick = onLaunchHomeItem,
-                    onAppLongClick = { onSetQuickActionItem(it) },
-                    onRemoveClick = onRemoveHomeItem,
-                    draggedItemId = draggingItem?.id,
-                    hoveredTargetId = currentDropHit?.target?.takeIf { it.isDock }?.id,
-                    onItemBoundsChanged = { id, rect -> itemBoundsMap[id] = rect },
-                    onChildTouchStateChanged = { touchGuard.isChildPressed = it },
-                    onItemDragStart = { dragged, startPos ->
-                        onSetQuickActionItem(null)
-                        dragFingerPosState.value = startPos
-                        draggingItem = dragged
-                    },
-                    onItemDragMove = { _ -> },
-                    onItemDragEnd = { commitActiveDrop() },
-                    onItemDragCancel = { draggingItem = null }
+                // Isolated Page Indicator Pill (only this small pill recomposes on page change)
+                HomePageIndicatorPill(
+                    pagerState = pagerState,
+                    pageCount = visiblePages.size,
+                    reduceMotion = snapshot.reduceMotion,
+                    onGoogleTap = { scope.launch { pagerState.animateScrollToPage(0) } },
+                    onSearch = { onSetSearchOpen(true) },
+                    onOverview = { onSetPageOverviewOpen(true) }
                 )
+
+                // Floating Glass Dock (isolated visibility so page swipes never recompose the home grid)
+                HomeDockContainer(
+                    pagerState = pagerState,
+                    homePageCount = visiblePages.size
+                ) {
+                    Dock(
+                        dockItems = dockItems,
+                        installedApps = installedApps,
+                        iconBitmaps = iconBitmaps,
+                        isEditMode = isEditMode,
+                        notificationCounts = notificationCounts,
+                        onAppClick = onLaunchHomeItem,
+                        onAppLongClick = { onSetQuickActionItem(it) },
+                        onRemoveClick = onRemoveHomeItem,
+                        draggedItemId = draggingItem?.id,
+                        hoveredTargetId = currentDropHit?.target?.takeIf { it.isDock }?.id,
+                        onItemBoundsChanged = { id, rect -> itemBoundsMap[id] = rect },
+                        onChildTouchStateChanged = { touchGuard.isChildPressed = it },
+                        onItemDragStart = { dragged, startPos ->
+                            onSetQuickActionItem(null)
+                            dragFingerPosState.value = startPos
+                            draggingItem = dragged
+                        },
+                        onItemDragMove = { _ -> },
+                        onItemDragEnd = { commitActiveDrop() },
+                        onItemDragCancel = { draggingItem = null }
+                    )
+                }
             }
         }
 
         // Edge page switch indicators when dragging an app
         if (draggingItem != null) {
-            if (pagerState.currentPage > 0) {
+            if (pagerState.currentPage > 1) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -1547,7 +1628,7 @@ fun HomeScreen(
                     )
                 }
             }
-            if (pagerState.currentPage < visiblePages.size - 1) {
+            if (pagerState.currentPage in 1 until visiblePages.size) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -1798,6 +1879,11 @@ fun HomeScreen(
                         onUpdateAppearance { it.copy(gridColumns = cols, gridRows = rows) }
                     }
                 },
+                onOrganizeSmartFolders = {
+                    onOrganizeSmartFolders()
+                    onSetShowCustomizeSheet(false)
+                    Toast.makeText(context, "Apps organized into Smart Folders", Toast.LENGTH_SHORT).show()
+                },
                 onOpenFullStudio = {
                     onSetShowCustomizeSheet(false)
                     context.launchGlassActivity(
@@ -1817,7 +1903,8 @@ fun HomeScreen(
         ) {
             SearchOverlay(
                 installedApps = installedApps,
-                hiddenPackages = hiddenApps,
+                hiddenPackages = effectiveHiddenApps,
+                hideSettingsTargets = guestModeEnabled,
                 iconBitmaps = iconBitmaps,
                 recentSearches = recentSearches,
                 onAddRecentSearch = onAddRecentSearch,
@@ -1829,13 +1916,14 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
-            visible = isWidgetGalleryOpen,
+            visible = isWidgetGalleryOpen && !guestModeEnabled,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f)
         ) {
             WidgetGallerySheet(
                 onAddBuiltInWidget = { kind, sx, sy ->
-                    val pg = visiblePages.getOrNull(pagerState.currentPage)?.pageIndex ?: 0
+                    val homeIdx = (pagerState.currentPage - 1).coerceIn(0, visiblePages.lastIndex)
+                    val pg = visiblePages.getOrNull(homeIdx)?.pageIndex ?: 0
                     onAddBuiltInWidget(kind, sx, sy, pg)
                 },
                 onDismiss = { onSetWidgetGalleryOpen(false) }
@@ -1843,7 +1931,7 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
-            visible = isPageOverviewOpen,
+            visible = isPageOverviewOpen && !guestModeEnabled,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f)
         ) {
@@ -1852,14 +1940,31 @@ fun HomeScreen(
                 onToggleVisibility = onTogglePageVisibility,
                 onAddPage = onAddPage,
                 onSelectPage = { idx ->
-                    scope.launch { pagerState.animateScrollToPage(idx.coerceIn(0, totalPagerPages - 1)) }
+                    scope.launch { pagerState.animateScrollToPage((idx + 1).coerceIn(1, visiblePages.size)) }
                 },
                 onDismiss = { onSetPageOverviewOpen(false) }
             )
         }
 
+        val activeSpeedDialEdit = editingSpeedDialSlot
+        if (activeSpeedDialEdit != null && !guestModeEnabled) {
+            SpeedDialEditorDialog(
+                slotIndex = activeSpeedDialEdit.first,
+                existing = activeSpeedDialEdit.second,
+                onSave = { updated ->
+                    onSaveSpeedDialContact(updated)
+                    editingSpeedDialSlot = null
+                },
+                onDelete = { slot ->
+                    onRemoveSpeedDialContact(slot)
+                    editingSpeedDialSlot = null
+                },
+                onDismiss = { editingSpeedDialSlot = null }
+            )
+        }
+
         AnimatedVisibility(
-            visible = !isDefaultLauncher && !startupPopupDismissed && !isEditMode &&
+            visible = !guestModeEnabled && !isDefaultLauncher && !startupPopupDismissed && !isEditMode &&
                 openFolderId == null && !isSearchOpen && !isWidgetGalleryOpen && !isPageOverviewOpen && !showCustomizeSheet,
             enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.90f),
             exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.94f)
@@ -1881,6 +1986,7 @@ private fun HomeCustomizeBottomSheet(
     snapshot: ThemeSnapshot,
     onUpdateAppearance: ((ThemeSnapshot) -> ThemeSnapshot) -> Unit,
     onApplyGridPreset: (Int, Int) -> Unit,
+    onOrganizeSmartFolders: () -> Unit,
     onOpenFullStudio: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2064,10 +2170,10 @@ private fun HomeCustomizeBottomSheet(
                 }
             }
 
-            // Dark/Light + Full Studio Row
+            // Dark/Light + Smart Auto-Folders + Full Studio Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -2079,7 +2185,7 @@ private fun HomeCustomizeBottomSheet(
                             val nextMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
                             onUpdateAppearance { it.copy(themeMode = nextMode) }
                         }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
@@ -2087,10 +2193,27 @@ private fun HomeCustomizeBottomSheet(
                         if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
                         contentDescription = null,
                         tint = if (isDark) accent else Color(0xFFFFD60A),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isDark) "Dark Active" else "Light Active", color = Color.White, style = textStyles.caption1)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isDark) "Dark" else "Light", color = Color.White, style = textStyles.caption2, maxLines = 1)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .glassPressScale(0.96f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.28f))
+                        .clickable(onClick = onOrganizeSmartFolders)
+                        .testTag("customize_smart_folders_btn")
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Auto-Folders", color = Color.White, style = textStyles.caption2, maxLines = 1)
                 }
 
                 Row(
@@ -2100,13 +2223,195 @@ private fun HomeCustomizeBottomSheet(
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.White.copy(alpha = 0.14f))
                         .clickable(onClick = onOpenFullStudio)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Customize Icons", color = Color.White, style = textStyles.caption1)
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Studio", color = Color.White, style = textStyles.caption2, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialEditorDialog(
+    slotIndex: Int,
+    existing: SpeedDialContact?,
+    onSave: (SpeedDialContact) -> Unit,
+    onDelete: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val textStyles = LocalGlassTextStyles.current
+    val snapshot = LocalThemeSnapshot.current
+    val accent = snapshot.effectiveAccentColor()
+
+    var selectedSlot by remember(slotIndex) { mutableIntStateOf(slotIndex.coerceIn(0, 3)) }
+    var nameInput by remember(slotIndex, existing) { mutableStateOf(existing?.name ?: "") }
+    var phoneInput by remember(slotIndex, existing) { mutableStateOf(existing?.phone ?: "") }
+    var actionInput by remember(slotIndex, existing) { mutableStateOf(existing?.action ?: SpeedDialAction.CALL) }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val dataUri = result.data?.data ?: return@rememberLauncherForActivityResult
+        runCatching {
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            context.contentResolver.query(dataUri, projection, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    if (nameIdx >= 0) {
+                        val pickedName = cursor.getString(nameIdx)?.trim()
+                        if (!pickedName.isNullOrBlank()) nameInput = pickedName
+                    }
+                    if (numIdx >= 0) {
+                        val pickedNum = cursor.getString(numIdx)?.trim()
+                        if (!pickedNum.isNullOrBlank()) phoneInput = pickedNum
+                    }
+                }
+            }
+        }.onFailure {
+            Toast.makeText(context, "Could not read selected contact", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(onClick = onDismiss)
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
+                .clickable(enabled = false) {}
+                .padding(18.dp)
+                .testTag("speed_dial_editor_dialog"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Speed Dial Contact · Slot ${selectedSlot + 1}", color = Color.White, style = textStyles.title3)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                (0..3).forEach { s ->
+                    val active = selectedSlot == s
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) accent else Color.White.copy(alpha = 0.14f))
+                            .clickable { selectedSlot = s }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Slot ${s + 1}", color = Color.White, style = textStyles.caption2)
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val pickIntent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+                    runCatching { contactPickerLauncher.launch(pickIntent) }
+                        .onFailure {
+                            Toast.makeText(context, "Contacts picker unavailable — enter details manually", Toast.LENGTH_SHORT).show()
+                        }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Pick from Phone Contacts (No Permission Needed)")
+            }
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("Contact Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = phoneInput,
+                onValueChange = { phoneInput = it },
+                label = { Text("Phone Number (e.g. +923001234567)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("Tap Action", color = Color.White.copy(alpha = 0.82f), style = textStyles.caption1)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    Triple(SpeedDialAction.CALL, "Call", Icons.Rounded.Call),
+                    Triple(SpeedDialAction.WHATSAPP, "WhatsApp", Icons.Rounded.Sms),
+                    Triple(SpeedDialAction.SMS, "SMS", Icons.Rounded.Sms)
+                ).forEach { (act, lbl, ico) ->
+                    val active = actionInput == act
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) accent else Color.White.copy(alpha = 0.14f))
+                            .clickable { actionInput = act }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(ico, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(lbl, color = Color.White, style = textStyles.caption2)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (existing != null) {
+                    TextButton(onClick = { onDelete(selectedSlot) }, modifier = Modifier.weight(1f)) {
+                        Text("Clear", color = Color(0xFFFF453A))
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel", color = Color.White)
+                }
+                Button(
+                    onClick = {
+                        val cleanPhone = phoneInput.trim()
+                        val cleanName = nameInput.trim().ifBlank { cleanPhone }
+                        if (cleanPhone.isBlank()) {
+                            Toast.makeText(context, "Enter a phone number", Toast.LENGTH_SHORT).show()
+                        } else {
+                            onSave(
+                                SpeedDialContact(
+                                    slotIndex = selectedSlot,
+                                    name = cleanName,
+                                    phone = cleanPhone,
+                                    action = actionInput
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.weight(1.2f)
+                ) {
+                    Text("Save")
                 }
             }
         }
@@ -2853,4 +3158,85 @@ private fun CustomizeFolderDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeDockContainer(
+    pagerState: PagerState,
+    homePageCount: Int,
+    content: @Composable () -> Unit
+) {
+    val showDock = pagerState.currentPage in 1..homePageCount
+    AnimatedVisibility(
+        visible = showDock,
+        enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+        exit = fadeOut(tween(140)) + slideOutVertically { it / 2 }
+    ) {
+        content()
+    }
+}
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomePageIndicatorPill(
+    pagerState: PagerState,
+    pageCount: Int,
+    reduceMotion: Boolean,
+    onGoogleTap: () -> Unit,
+    onSearch: () -> Unit,
+    onOverview: () -> Unit
+) {
+    val currentPage = pagerState.currentPage
+    val activeHomeIndex = currentPage - 1
+    val textStyles = LocalGlassTextStyles.current
+    if (currentPage in 1..pageCount) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .glassPressScale(0.95f)
+                    .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
+                    .combinedClickable(
+                        onClick = onSearch,
+                        onLongClick = onOverview
+                    )
+                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .clickable(onClick = onGoogleTap),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "G",
+                        color = Color.White,
+                        style = textStyles.caption2,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Icon(Icons.Rounded.Search, contentDescription = "Spotlight Search", tint = Color.White, modifier = Modifier.size(12.dp))
+                for (i in 0 until pageCount) {
+                    val isActive = i == activeHomeIndex
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (isActive) 16.dp else 6.dp,
+                        animationSpec = GlassMotion.bouncy(reduceMotion),
+                        label = "dot_w_$i"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(dotWidth)
+                            .height(6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (isActive) 0.95f else 0.4f))
+                    )
+                }
+            }
+        }
+    }
+}

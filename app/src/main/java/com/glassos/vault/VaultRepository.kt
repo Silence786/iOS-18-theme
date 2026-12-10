@@ -3,12 +3,14 @@ package com.glassos.vault
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
@@ -26,8 +28,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+
+data class VaultImportResult(
+    val importedCount: Int = 0,
+    val pendingDeleteSender: IntentSender? = null,
+    val autoRemovedCount: Int = 0
+)
 
 class VaultRepository(private val context: Context) {
 
@@ -45,10 +54,30 @@ class VaultRepository(private val context: Context) {
             if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
         }
     }
-    private val photosDir: File by lazy { File(rootDir, "photos").apply { mkdirs() } }
-    private val videosDir: File by lazy { File(rootDir, "videos").apply { mkdirs() } }
-    private val audioDir: File by lazy { File(rootDir, "audio").apply { mkdirs() } }
-    private val thumbsDir: File by lazy { File(rootDir, "thumbs").apply { mkdirs() } }
+    private val photosDir: File by lazy {
+        File(rootDir, "photos").apply {
+            mkdirs()
+            File(this, ".nomedia").let { if (!it.exists()) runCatching { it.createNewFile() } }
+        }
+    }
+    private val videosDir: File by lazy {
+        File(rootDir, "videos").apply {
+            mkdirs()
+            File(this, ".nomedia").let { if (!it.exists()) runCatching { it.createNewFile() } }
+        }
+    }
+    private val audioDir: File by lazy {
+        File(rootDir, "audio").apply {
+            mkdirs()
+            File(this, ".nomedia").let { if (!it.exists()) runCatching { it.createNewFile() } }
+        }
+    }
+    private val thumbsDir: File by lazy {
+        File(rootDir, "thumbs").apply {
+            mkdirs()
+            File(this, ".nomedia").let { if (!it.exists()) runCatching { it.createNewFile() } }
+        }
+    }
     private val indexFile: File by lazy { File(rootDir, "vault_index.json") }
 
     private val _mediaItems = MutableStateFlow<List<VaultMediaEntry>>(emptyList())
@@ -102,18 +131,18 @@ class VaultRepository(private val context: Context) {
         return if (f.exists()) f else null
     }
 
-    suspend fun importMediaBatch(uris: List<Uri>, type: VaultMediaType): Result<Int> = withContext(Dispatchers.IO) {
-        if (uris.isEmpty()) return@withContext Result.success(0)
+    suspend fun importMediaBatch(uris: List<Uri>, type: VaultMediaType): Result<VaultImportResult> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext Result.success(VaultImportResult())
         _isBusy.value = true
         try {
-            var imported = 0
             val newlyAdded = mutableListOf<VaultMediaEntry>()
+            val importedSourceUris = mutableListOf<Uri>()
             for (uri in uris) {
                 runCatching {
                     val entry = importSingleLocked(uri, type)
                     if (entry != null) {
                         newlyAdded.add(entry)
-                        imported++
+                        importedSourceUris.add(uri)
                     }
                 }.onFailure { t ->
                     Logger.w("VaultRepo", "Failed importing $uri", t)
@@ -125,12 +154,71 @@ class VaultRepository(private val context: Context) {
                     writeIndexLocked(newlyAdded + current)
                 }
             }
-            Result.success(imported)
+            val (pendingSender, autoRemoved) = if (importedSourceUris.isNotEmpty()) {
+                removeOriginalsFromDevice(importedSourceUris)
+            } else {
+                null to 0
+            }
+            Result.success(
+                VaultImportResult(
+                    importedCount = newlyAdded.size,
+                    pendingDeleteSender = pendingSender,
+                    autoRemovedCount = autoRemoved
+                )
+            )
         } catch (t: Throwable) {
             Result.failure(t)
         } finally {
             _isBusy.value = false
         }
+    }
+
+    private fun removeOriginalsFromDevice(sourceUris: List<Uri>): Pair<IntentSender?, Int> {
+        val resolver = context.contentResolver
+        val mediaStoreUris = mutableListOf<Uri>()
+        var autoRemoved = 0
+
+        for (uri in sourceUris) {
+            val resolvedMediaUri = when {
+                uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY -> uri
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
+                }
+                else -> null
+            }
+            if (resolvedMediaUri != null) {
+                mediaStoreUris.add(resolvedMediaUri)
+            } else {
+                val deletedDoc = runCatching {
+                    if (DocumentsContract.isDocumentUri(context, uri)) {
+                        DocumentsContract.deleteDocument(resolver, uri)
+                    } else false
+                }.getOrDefault(false)
+                if (deletedDoc) {
+                    autoRemoved++
+                }
+            }
+        }
+
+        if (mediaStoreUris.isEmpty()) {
+            return null to autoRemoved
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val sender = runCatching {
+                MediaStore.createDeleteRequest(resolver, mediaStoreUris).intentSender
+            }.getOrNull()
+            if (sender != null) {
+                return sender to autoRemoved
+            }
+        }
+
+        // Android 10 and older fallback (works cleanly when document/media row is writable)
+        for (mUri in mediaStoreUris) {
+            val removed = runCatching { resolver.delete(mUri, null, null) > 0 }.getOrDefault(false)
+            if (removed) autoRemoved++
+        }
+        return null to autoRemoved
     }
 
     private fun importSingleLocked(uri: Uri, type: VaultMediaType): VaultMediaEntry? {
@@ -147,11 +235,38 @@ class VaultRepository(private val context: Context) {
         val targetFileName = "${type.name.lowercase()}_$id.$ext"
         val destFile = File(dirFor(type), targetFileName)
 
-        resolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(destFile).use { output ->
-                input.copyTo(output, bufferSize = 32 * 1024)
-            }
-        } ?: return null
+        var copiedOk = false
+        val streamCopied = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    val bytes = input.copyTo(output, bufferSize = 64 * 1024)
+                    output.fd.sync()
+                    bytes > 0L
+                }
+            } ?: false
+        }.getOrDefault(false)
+
+        if (streamCopied && destFile.exists() && destFile.length() > 0L) {
+            copiedOk = true
+        } else {
+            runCatching { destFile.delete() }
+            copiedOk = runCatching {
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            val bytes = input.copyTo(output, bufferSize = 64 * 1024)
+                            output.fd.sync()
+                            bytes > 0L
+                        }
+                    }
+                } ?: false
+            }.getOrDefault(false) && destFile.exists() && destFile.length() > 0L
+        }
+
+        if (!copiedOk) {
+            runCatching { destFile.delete() }
+            return null
+        }
 
         var thumbName = ""
         var durationMs = 0L
@@ -236,7 +351,9 @@ class VaultRepository(private val context: Context) {
     private fun createVideoThumbAndDuration(src: File, id: String): Pair<String, Long> {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(src.absolutePath)
+            FileInputStream(src).use { fis ->
+                retriever.setDataSource(fis.fd)
+            }
             val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             val frame = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
@@ -266,7 +383,9 @@ class VaultRepository(private val context: Context) {
     private fun readDuration(src: File): Long {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(src.absolutePath)
+            FileInputStream(src).use { fis ->
+                retriever.setDataSource(fis.fd)
+            }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Throwable) {
             0L

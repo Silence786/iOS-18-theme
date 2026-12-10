@@ -1,5 +1,6 @@
 package com.glassos.vault
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaPlayer
@@ -8,8 +9,10 @@ import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -104,7 +107,8 @@ private enum class VaultTab(val title: String) {
     HIDDEN_APPS("App Vault"),
     PHOTOS("Photos"),
     VIDEOS("Videos"),
-    MUSIC("Music")
+    MUSIC("Music"),
+    GUEST_MODE("Guest Mode")
 }
 
 @Composable
@@ -125,11 +129,13 @@ fun VaultScreen(
     val lockVaultItself by settingsStore.lockVaultItself.collectAsStateWithLifecycle()
     val lockedApps by settingsStore.lockedApps.collectAsStateWithLifecycle()
     val hiddenApps by settingsStore.hiddenApps.collectAsStateWithLifecycle()
+    val guestModeEnabled by settingsStore.guestModeEnabled.collectAsStateWithLifecycle()
+    val guestAllowedApps by settingsStore.guestAllowedApps.collectAsStateWithLifecycle()
     val mediaItems by vaultRepository.mediaItems.collectAsStateWithLifecycle()
     val isBusy by vaultRepository.isBusy.collectAsStateWithLifecycle()
 
-    var isUnlocked by remember(hasPin, lockVaultItself) {
-        mutableStateOf(!hasPin || !lockVaultItself)
+    var isUnlocked by remember(hasPin, lockVaultItself, guestModeEnabled) {
+        mutableStateOf(!hasPin || (!lockVaultItself && !guestModeEnabled))
     }
     var showChangePinGate by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(VaultTab.APP_LOCKER) }
@@ -188,41 +194,81 @@ fun VaultScreen(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(20)
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val res = vaultRepository.importMediaBatch(uris, VaultMediaType.PHOTO)
-                val count = res.getOrDefault(0)
-                Toast.makeText(context, "Hid $count photo(s) in Vault", Toast.LENGTH_SHORT).show()
+    val deleteOriginalsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val msg = if (res.resultCode == Activity.RESULT_OK) {
+            "Moved original media out of Gallery into Vault"
+        } else {
+            "Saved copy in Vault (original kept in Gallery)"
+        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun handleMediaImport(uris: List<Uri>, type: VaultMediaType, labelPlural: String) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val res = vaultRepository.importMediaBatch(uris, type)
+            val result = res.getOrNull()
+            if (res.isFailure || result == null || result.importedCount == 0) {
+                Toast.makeText(
+                    context,
+                    "Could not hide selected $labelPlural. Try choosing from Files or Gallery.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            val sender = result.pendingDeleteSender
+            if (sender != null) {
+                Toast.makeText(
+                    context,
+                    "Saved ${result.importedCount} $labelPlural — tap Allow to remove from Gallery",
+                    Toast.LENGTH_SHORT
+                ).show()
+                runCatching {
+                    deleteOriginalsLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        "Saved ${result.importedCount} $labelPlural to Vault",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else if (result.autoRemovedCount > 0) {
+                Toast.makeText(
+                    context,
+                    "Hid ${result.importedCount} $labelPlural & removed from Gallery",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    "Saved ${result.importedCount} $labelPlural safely inside Vault",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
 
-    val videoPicker = rememberLauncherForActivityResult(
+    val photoDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> handleMediaImport(uris, VaultMediaType.PHOTO, "photo(s)") }
+
+    val photoVisualPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(20)
+    ) { uris -> handleMediaImport(uris, VaultMediaType.PHOTO, "photo(s)") }
+
+    val videoDocPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> handleMediaImport(uris, VaultMediaType.VIDEO, "video(s)") }
+
+    val videoVisualPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(10)
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val res = vaultRepository.importMediaBatch(uris, VaultMediaType.VIDEO)
-                val count = res.getOrDefault(0)
-                Toast.makeText(context, "Hid $count video(s) in Vault", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    ) { uris -> handleMediaImport(uris, VaultMediaType.VIDEO, "video(s)") }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            scope.launch {
-                val res = vaultRepository.importMediaBatch(uris, VaultMediaType.AUDIO)
-                val count = res.getOrDefault(0)
-                Toast.makeText(context, "Hid $count audio track(s) in Vault", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    ) { uris -> handleMediaImport(uris, VaultMediaType.AUDIO, "audio track(s)") }
 
     Box(modifier = Modifier.fillMaxSize().testTag("privacy_vault_screen")) {
         if (!isUnlocked) {
@@ -421,21 +467,39 @@ fun VaultScreen(
 
                     VaultTab.PHOTOS -> {
                         val photos = remember(mediaItems) { mediaItems.filter { it.type == VaultMediaType.PHOTO } }
-                        VaultActionHeaderButton(
-                            label = "Hide Photos from Gallery",
-                            icon = Icons.Rounded.Add,
-                            accent = accent,
-                            testTag = "vault_add_photos_btn",
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                VaultActionHeaderButton(
+                                    label = "Hide Photos from Gallery",
+                                    icon = Icons.Rounded.Add,
+                                    accent = accent,
+                                    testTag = "vault_add_photos_btn",
+                                    onClick = { photoDocPicker.launch(arrayOf("image/*")) }
+                                )
                             }
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .glassPressScale(0.95f)
+                                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
+                                    .clickable {
+                                        photoVisualPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Photo Picker", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
 
                         if (photos.isEmpty()) {
                             VaultEmptyState(
                                 icon = Icons.Rounded.PhotoLibrary,
                                 title = "No Hidden Photos",
-                                subtitle = "Tap Hide Photos to safely store private pictures inside Silence Vault."
+                                subtitle = "Tap Hide Photos to move private pictures out of Gallery into Vault."
                             )
                         } else {
                             LazyVerticalGrid(
@@ -469,15 +533,33 @@ fun VaultScreen(
 
                     VaultTab.VIDEOS -> {
                         val videos = remember(mediaItems) { mediaItems.filter { it.type == VaultMediaType.VIDEO } }
-                        VaultActionHeaderButton(
-                            label = "Hide Videos from Gallery",
-                            icon = Icons.Rounded.Add,
-                            accent = accent,
-                            testTag = "vault_add_videos_btn",
-                            onClick = {
-                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                VaultActionHeaderButton(
+                                    label = "Hide Videos from Gallery",
+                                    icon = Icons.Rounded.Add,
+                                    accent = accent,
+                                    testTag = "vault_add_videos_btn",
+                                    onClick = { videoDocPicker.launch(arrayOf("video/*")) }
+                                )
                             }
-                        )
+                            Box(
+                                modifier = Modifier
+                                    .glassPressScale(0.95f)
+                                    .liquidGlass(cornerRadius = GlassRadii.large, tintLevel = GlassTintLevel.THIN, useLiveBlur = false)
+                                    .clickable {
+                                        videoVisualPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = "Video Picker", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
 
                         if (videos.isEmpty()) {
                             VaultEmptyState(
@@ -689,6 +771,86 @@ fun VaultScreen(
                             }
                         }
                     }
+
+                    VaultTab.GUEST_MODE -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    cornerRadius = GlassRadii.large,
+                                    tintLevel = GlassTintLevel.REGULAR,
+                                    accentTint = if (guestModeEnabled) Color(0xFF30D158) else null,
+                                    useLiveBlur = false
+                                )
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Guest / Kids Mode", color = Color.White, style = textStyles.headline)
+                                    Text(
+                                        if (guestModeEnabled)
+                                            "Active · Only ${guestAllowedApps.size} allowed app(s) visible"
+                                        else
+                                            "Show only selected apps & lock editing with PIN",
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        style = textStyles.caption2
+                                    )
+                                }
+                                Switch(
+                                    checked = guestModeEnabled,
+                                    onCheckedChange = { enable ->
+                                        if (enable && !hasPin) {
+                                            showChangePinGate = true
+                                            Toast.makeText(context, "Set a 4-digit PIN first to exit Guest Mode safely", Toast.LENGTH_SHORT).show()
+                                        } else if (enable && guestAllowedApps.isEmpty()) {
+                                            Toast.makeText(context, "Allow at least 1 app below first", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            settingsStore.setGuestModeEnabled(enable)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        VaultSearchBar(
+                            query = searchQuery,
+                            placeholder = "Search apps for Guest Mode…",
+                            onQueryChange = { searchQuery = it }
+                        )
+
+                        val filteredGuest = remember(installedApps, searchQuery, guestAllowedApps) {
+                            installedApps
+                                .filter { it.packageName != context.packageName }
+                                .filter { searchQuery.isBlank() || it.label.contains(searchQuery, ignoreCase = true) }
+                                .sortedByDescending { guestAllowedApps.contains(it.packageName) }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(filteredGuest, key = { "guest_${it.packageName}/${it.className}" }) { app ->
+                                val allowed = guestAllowedApps.contains(app.packageName)
+                                VaultAppRow(
+                                    app = app,
+                                    bitmap = iconPreviews["${app.packageName}/${app.className}"],
+                                    statusText = if (allowed) "Visible in Guest Mode" else "Hidden during Guest Mode",
+                                    actionLabel = if (allowed) "Allowed" else "Allow",
+                                    active = allowed,
+                                    accent = Color(0xFF30D158),
+                                    activeIcon = Icons.Rounded.Visibility,
+                                    inactiveIcon = Icons.Rounded.VisibilityOff,
+                                    onToggle = { settingsStore.toggleGuestAllowedApp(app.packageName) }
+                                )
+                            }
+                            item { Spacer(Modifier.height(92.dp)) }
+                        }
+                    }
                 }
             }
         }
@@ -761,15 +923,30 @@ fun VaultScreen(
                 onDismiss = { previewVideoEntry = null }
             ) {
                 val videoFile = vaultRepository.resolveMediaFile(activeVideo)
+                val videoContentUri = remember(videoFile.absolutePath) {
+                    runCatching {
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", videoFile)
+                    }.getOrElse { Uri.fromFile(videoFile) }
+                }
                 AndroidView(
                     factory = { ctx ->
                         VideoView(ctx).apply {
                             val controller = MediaController(ctx)
                             controller.setAnchorView(this)
                             setMediaController(controller)
-                            setVideoURI(Uri.fromFile(videoFile))
-                            setOnPreparedListener { start() }
+                            setVideoURI(videoContentUri)
+                            setOnErrorListener { _, _, _ ->
+                                runCatching { setVideoPath(videoFile.absolutePath) }
+                                true
+                            }
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = false
+                                start()
+                            }
                         }
+                    },
+                    onRelease = { view ->
+                        runCatching { view.stopPlayback() }
                     },
                     modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(18.dp))
                 )

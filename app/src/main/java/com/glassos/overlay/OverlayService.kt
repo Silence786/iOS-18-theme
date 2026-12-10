@@ -49,13 +49,15 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     private var volumeHudView: ComposeView? = null
     private var dynamicIslandView: ComposeView? = null
 
+    private var screenReceiverRegistered = false
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == Intent.ACTION_SCREEN_ON) {
                 val app = applicationContext as? GlassApp ?: return
                 val snap = app.container.settingsStore.snapshot.value
-                if (snap.lockScreenOverlayEnabled) {
+                if (snap.backgroundOverlayEnabled && snap.lockScreenOverlayEnabled) {
                     runCatching {
                         startActivity(
                             Intent(this@OverlayService, LockScreenActivity::class.java).apply {
@@ -76,8 +78,19 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         windowManager = getSystemService(WindowManager::class.java)
-        startQuietForeground()
+        val snap = (applicationContext as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        if (snap?.backgroundOverlayEnabled == true) {
+            startQuietForeground()
+            registerScreenReceiverIfNeeded()
+            if (Settings.canDrawOverlays(this)) {
+                attachHotZone()
+                attachDynamicIslandIfEnabled()
+            }
+        }
+    }
 
+    private fun registerScreenReceiverIfNeeded() {
+        if (screenReceiverRegistered) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -88,27 +101,55 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(screenReceiver, filter)
         }
-
-        if (Settings.canDrawOverlays(this)) {
-            attachHotZone()
-            attachDynamicIslandIfEnabled()
-        }
+        screenReceiverRegistered = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val snap = (applicationContext as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        val bgEnabled = snap?.backgroundOverlayEnabled == true
+
         when (intent?.action) {
             ACTION_SHOW_CONTROL_CENTER -> showControlCenter()
-            ACTION_HIDE_CONTROL_CENTER -> hideControlCenter()
+            ACTION_HIDE_CONTROL_CENTER -> {
+                hideControlCenter()
+                if (!bgEnabled) stopSelf()
+            }
             ACTION_SHOW_VOLUME_HUD -> showVolumeHud()
             ACTION_REFRESH_OVERLAYS -> {
                 detachAllOverlays()
+                if (bgEnabled && Settings.canDrawOverlays(this)) {
+                    startQuietForeground()
+                    registerScreenReceiverIfNeeded()
+                    attachHotZone()
+                    attachDynamicIslandIfEnabled()
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+            ACTION_STOP_SERVICE -> {
+                detachAllOverlays()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            else -> {
+                if (!bgEnabled) {
+                    // Ensure Android's foreground promise is satisfied if invoked via startForegroundService, then immediately stop
+                    startQuietForeground()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startQuietForeground()
+                registerScreenReceiverIfNeeded()
                 if (Settings.canDrawOverlays(this)) {
                     attachHotZone()
                     attachDynamicIslandIfEnabled()
                 }
             }
         }
-        return START_STICKY
+        return if (bgEnabled) START_STICKY else START_NOT_STICKY
     }
 
     private fun startQuietForeground() {
@@ -277,6 +318,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             runCatching { windowManager?.removeView(v) }
         }
         controlCenterView = null
+        stopIfBackgroundDisabled()
     }
 
     fun showVolumeHud() {
@@ -321,6 +363,15 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             runCatching { windowManager?.removeView(v) }
         }
         volumeHudView = null
+        stopIfBackgroundDisabled()
+    }
+
+    private fun stopIfBackgroundDisabled() {
+        val snap = (applicationContext as? GlassApp)?.container?.settingsStore?.snapshot?.value
+        if (snap?.backgroundOverlayEnabled != true && controlCenterView == null && volumeHudView == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun detachAllOverlays() {
@@ -334,7 +385,10 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
 
     override fun onDestroy() {
         super.onDestroy()
-        runCatching { unregisterReceiver(screenReceiver) }
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
         detachAllOverlays()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }
@@ -348,6 +402,7 @@ class OverlayService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         const val ACTION_HIDE_CONTROL_CENTER = "com.glassos.overlay.HIDE_CC"
         const val ACTION_SHOW_VOLUME_HUD = "com.glassos.overlay.SHOW_VOL"
         const val ACTION_REFRESH_OVERLAYS = "com.glassos.overlay.REFRESH"
+        const val ACTION_STOP_SERVICE = "com.glassos.overlay.STOP"
 
         @Volatile
         var onInLauncherControlCenterRequested: (() -> Unit)? = null

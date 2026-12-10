@@ -48,10 +48,21 @@ fun Modifier.glassPressScale(
     this
         .pointerInput(Unit) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val downPos = down.position
+                val slop = viewConfiguration.touchSlop
                 isPressed = true
-                waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                isPressed = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val ch = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (ch == null || !ch.pressed || ch.isConsumed || (ch.position - downPos).getDistance() > slop) {
+                            break
+                        }
+                    }
+                } finally {
+                    isPressed = false
+                }
             }
         }
         .graphicsLayer {

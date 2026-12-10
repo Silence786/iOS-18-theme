@@ -3,9 +3,19 @@ package com.glassos.launcher
 import android.app.ActivityManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -35,28 +45,44 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.glassos.vault.SpeedDialAction
+import com.glassos.vault.SpeedDialContact
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +126,8 @@ fun GlassBuiltInWidget(
     weatherState: WeatherState,
     notesText: String,
     onNotesChange: (String) -> Unit,
+    speedDialContacts: List<SpeedDialContact> = emptyList(),
+    onSpeedDialSlotClick: (slotIndex: Int, existing: SpeedDialContact?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val snapshot = LocalThemeSnapshot.current
@@ -110,7 +138,8 @@ fun GlassBuiltInWidget(
         modifier = modifier
             .liquidGlass(
                 cornerRadius = radius,
-                tintLevel = if (isWeather) GlassTintLevel.ULTRA_THIN else GlassTintLevel.REGULAR
+                tintLevel = if (isWeather) GlassTintLevel.ULTRA_THIN else GlassTintLevel.REGULAR,
+                useLiveBlur = false
             )
             .let { if (isWeather) it else it.padding(14.dp) }
     ) {
@@ -122,6 +151,11 @@ fun GlassBuiltInWidget(
             "notes" -> NotesGlassWidget(notesText, onNotesChange)
             "focus" -> FocusGlassWidget()
             "system_pulse" -> SystemPulseGlassWidget()
+            "quick_toggles" -> QuickToggleGlassWidget()
+            "quick_contacts" -> QuickContactsGlassWidget(
+                contacts = speedDialContacts,
+                onSlotEdit = onSpeedDialSlotClick
+            )
             "smart_stack" -> SmartStackGlassWidget(weatherState, notesText, onNotesChange)
             else -> ClockGlassWidget()
         }
@@ -135,11 +169,10 @@ fun ClockGlassWidget() {
     val isDark = LocalIsDarkTheme.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(snapshot.reduceMotion) {
-        val tickMs = if (snapshot.reduceMotion) 1000L else 50L
+    LaunchedEffect(Unit) {
         while (true) {
             nowMillis = System.currentTimeMillis()
-            delay(tickMs)
+            delay(1000L)
         }
     }
 
@@ -304,13 +337,7 @@ fun WeatherGlassWidget(weather: WeatherState) {
         else -> listOf(Color(0xFF1652A8), Color(0xFF2A78D9), Color(0xFF53A1EE))
     }
 
-    val anim = rememberInfiniteTransition(label = "ios_weather")
-    val sunGlow by anim.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Reverse),
-        label = "sun_glow"
-    )
+    val sunGlow = 1.0f
 
     val hourLabels = remember(hour) {
         listOf(
@@ -830,12 +857,363 @@ private fun readDevicePulseMetrics(context: Context): DevicePulseMetrics {
 }
 
 @Composable
+fun QuickToggleGlassWidget() {
+    val context = LocalContext.current
+    val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
+    val view = LocalView.current
+    val accent = snapshot.effectiveAccentColor()
+
+    val cm = remember { context.getSystemService(CameraManager::class.java) }
+    val audioManager = remember { context.getSystemService(AudioManager::class.java) }
+    val btAdapter = remember {
+        runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
+    }
+    val wifiManager = remember {
+        runCatching { context.applicationContext.getSystemService(WifiManager::class.java) }.getOrNull()
+    }
+
+    var torchOn by remember { mutableStateOf(false) }
+    DisposableEffect(cm) {
+        if (cm == null) return@DisposableEffect onDispose {}
+        val cb = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                torchOn = enabled
+            }
+        }
+        runCatching { cm.registerTorchCallback(cb, Handler(Looper.getMainLooper())) }
+        onDispose { runCatching { cm.unregisterTorchCallback(cb) } }
+    }
+
+    var ringerMode by remember {
+        mutableIntStateOf(runCatching { audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL }.getOrDefault(AudioManager.RINGER_MODE_NORMAL))
+    }
+    val wifiEnabled = runCatching { wifiManager?.isWifiEnabled == true }.getOrDefault(false)
+    val btEnabled = runCatching { btAdapter?.isEnabled == true }.getOrDefault(false)
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "Quick Toggles",
+            color = Color.White.copy(alpha = 0.85f),
+            style = textStyles.caption1,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickWidgetTileButton(
+                    icon = Icons.Rounded.FlashlightOn,
+                    label = if (torchOn) "On" else "Torch",
+                    active = torchOn,
+                    activeColor = Color(0xFFFF9F0A),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        val camId = runCatching { cm?.cameraIdList?.firstOrNull() }.getOrNull()
+                        if (cm != null && camId != null) {
+                            runCatching {
+                                val next = !torchOn
+                                cm.setTorchMode(camId, next)
+                                torchOn = next
+                            }.onFailure {
+                                Toast.makeText(context, "Flashlight unavailable", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+                QuickWidgetTileButton(
+                    icon = Icons.Rounded.Wifi,
+                    label = "Wi-Fi",
+                    active = wifiEnabled,
+                    activeColor = accent,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            Intent(Settings.Panel.ACTION_WIFI)
+                        } else Intent(Settings.ACTION_WIFI_SETTINGS)
+                        runCatching {
+                            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickWidgetTileButton(
+                    icon = Icons.Rounded.Bluetooth,
+                    label = "BT",
+                    active = btEnabled,
+                    activeColor = Color(0xFF0A84FF),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
+                val isSilentOrVibrate = ringerMode != AudioManager.RINGER_MODE_NORMAL
+                QuickWidgetTileButton(
+                    icon = if (isSilentOrVibrate) Icons.Rounded.Vibration else Icons.Rounded.NotificationsActive,
+                    label = if (isSilentOrVibrate) "Vibrate" else "Ring",
+                    active = !isSilentOrVibrate,
+                    activeColor = Color(0xFF30D158),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        val next = if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                            AudioManager.RINGER_MODE_VIBRATE
+                        } else {
+                            AudioManager.RINGER_MODE_NORMAL
+                        }
+                        val ok = runCatching {
+                            audioManager?.ringerMode = next
+                            ringerMode = audioManager?.ringerMode ?: next
+                            true
+                        }.getOrDefault(false)
+                        if (!ok) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickWidgetTileButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .height(50.dp)
+            .glassPressScale(0.93f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) activeColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun QuickContactsGlassWidget(
+    contacts: List<SpeedDialContact>,
+    onSlotEdit: (slotIndex: Int, existing: SpeedDialContact?) -> Unit
+) {
+    val context = LocalContext.current
+    val snapshot = LocalThemeSnapshot.current
+    val textStyles = LocalGlassTextStyles.current
+    val view = LocalView.current
+    val accent = snapshot.effectiveAccentColor()
+    val bySlot = remember(contacts) { contacts.associateBy { it.slotIndex } }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Speed Dial",
+                color = Color.White.copy(alpha = 0.88f),
+                style = textStyles.caption1,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable {
+                        Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                        val firstFilled = bySlot[0] ?: contacts.firstOrNull()
+                        onSlotEdit(firstFilled?.slotIndex ?: 0, firstFilled)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit Speed Dial", tint = Color.White, modifier = Modifier.size(12.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+        ) {
+            for (rowIdx in 0..1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (colIdx in 0..1) {
+                        val slotIndex = rowIdx * 2 + colIdx
+                        val contact = bySlot[slotIndex]
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .glassPressScale(0.93f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = if (contact != null) 0.14f else 0.08f))
+                                .clickable {
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    if (contact == null) {
+                                        onSlotEdit(slotIndex, null)
+                                    } else {
+                                        launchSpeedDialAction(context, contact)
+                                    }
+                                }
+                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            if (contact != null) {
+                                val badgeColor = when (contact.action) {
+                                    SpeedDialAction.CALL -> Color(0xFF30D158)
+                                    SpeedDialAction.WHATSAPP -> Color(0xFF25D366)
+                                    SpeedDialAction.SMS -> Color(0xFF0A84FF)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.copy(alpha = 0.35f))
+                                        .border(1.dp, badgeColor.copy(alpha = 0.85f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = contact.initials,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when (contact.action) {
+                                            SpeedDialAction.CALL -> Icons.Rounded.Call
+                                            SpeedDialAction.WHATSAPP -> Icons.Rounded.Sms
+                                            SpeedDialAction.SMS -> Icons.Rounded.Sms
+                                        },
+                                        contentDescription = null,
+                                        tint = badgeColor,
+                                        modifier = Modifier.size(9.dp)
+                                    )
+                                    Text(
+                                        text = contact.name,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PersonAdd,
+                                        contentDescription = "Add Contact",
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Add",
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun launchSpeedDialAction(context: Context, contact: SpeedDialContact) {
+    val digits = contact.sanitizedDigits
+    if (digits.isBlank()) {
+        Toast.makeText(context, "No phone number saved for ${contact.name}", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val intent = when (contact.action) {
+        SpeedDialAction.CALL -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
+        SpeedDialAction.SMS -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$digits"))
+        SpeedDialAction.WHATSAPP -> {
+            val waDigits = digits.filter { it.isDigit() }
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waDigits"))
+        }
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            Toast.makeText(context, "Unable to open contact action", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+@Composable
 fun WidgetGallerySheet(
     onAddBuiltInWidget: (kind: String, spanX: Int, spanY: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val textStyles = LocalGlassTextStyles.current
     val presets = listOf(
+        Triple("quick_toggles", "Quick Toggles (Torch, Wi-Fi, BT)", 2 to 2),
+        Triple("quick_contacts", "Speed Dial Contacts (4 Slots)", 2 to 2),
         Triple("clock", "Clock", 2 to 2),
         Triple("weather", "Weather (Open-Meteo)", 2 to 2),
         Triple("focus", "Focus & Breathing Timer", 2 to 2),
@@ -858,6 +1236,7 @@ fun WidgetGallerySheet(
                 .fillMaxWidth()
                 .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THICK)
                 .clickable(enabled = false) {}
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -876,7 +1255,8 @@ fun WidgetGallerySheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(title, color = Color.White, style = textStyles.headline)
+                    Text(title, color = Color.White, style = textStyles.headline, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
                     Text("${span.first}×${span.second}", color = Color.White.copy(alpha = 0.6f), style = textStyles.caption1)
                 }
             }

@@ -68,6 +68,7 @@ import com.glassos.glass.liquidGlass
 fun SearchOverlay(
     installedApps: List<InstalledApp>,
     hiddenPackages: Set<String> = emptySet(),
+    hideSettingsTargets: Boolean = false,
     iconBitmaps: Map<String, Bitmap>,
     recentSearches: List<String>,
     onAddRecentSearch: (String) -> Unit,
@@ -102,7 +103,8 @@ fun SearchOverlay(
             .take(8)
     }
 
-    val settingsTargets = remember(query) {
+    val settingsTargets = remember(query, hideSettingsTargets) {
+        if (hideSettingsTargets) return@remember emptyList()
         val all = listOf(
             "Appearance & Liquid Glass" to "appearance",
             "Home Screen & Grid" to "home",

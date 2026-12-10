@@ -1,5 +1,6 @@
 package com.glassos.launcher
 
+import com.glassos.data.FolderEntity
 import com.glassos.data.HomeDao
 import com.glassos.data.HomeItemEntity
 import com.glassos.data.PageEntity
@@ -41,28 +42,27 @@ object GridLayoutEngine {
     }
 
     /**
-     * Deterministically maps every item on a page to non-overlapping (cellX, cellY, spanX, spanY)
-     * coordinates inside the [cols] x [rows] grid while preserving explicit user placements
-     * anywhere on the page (including lower rows when middle rows are empty).
+     * Deterministically maps items on a single page inside strict [cols] x [rows] screen bounds.
+     * Any items that cannot fit without exceeding [rows] are returned in [OverflowLayoutResult.overflow]
+     * so callers can spill them onto side horizontal pages instead of stacking below the screen.
      */
-    fun resolvePageLayout(
+    data class OverflowLayoutResult(
+        val placed: List<PlacedGridItem>,
+        val overflow: List<HomeItemEntity>
+    )
+
+    fun resolvePageLayoutClamped(
         itemsOnPage: List<HomeItemEntity>,
         cols: Int,
         rows: Int
-    ): List<PlacedGridItem> {
-        if (itemsOnPage.isEmpty()) return emptyList()
+    ): OverflowLayoutResult {
+        if (itemsOnPage.isEmpty()) return OverflowLayoutResult(emptyList(), emptyList())
         val safeCols = cols.coerceIn(3, 6)
         val safeRows = rows.coerceIn(4, 8)
+        val occupied = Array(safeRows) { BooleanArray(safeCols) }
 
-        val occupied = mutableListOf<BooleanArray>()
-        fun ensureRow(row: Int) {
-            while (occupied.size <= row) {
-                occupied.add(BooleanArray(safeCols))
-            }
-        }
-        fun canFit(cx: Int, cy: Int, sx: Int, sy: Int, maxRowExclusive: Int): Boolean {
-            if (cx < 0 || cy < 0 || cx + sx > safeCols || cy + sy > maxRowExclusive) return false
-            ensureRow(cy + sy - 1)
+        fun canFit(cx: Int, cy: Int, sx: Int, sy: Int): Boolean {
+            if (cx < 0 || cy < 0 || cx + sx > safeCols || cy + sy > safeRows) return false
             for (y in cy until cy + sy) {
                 for (x in cx until cx + sx) {
                     if (occupied[y][x]) return false
@@ -70,8 +70,8 @@ object GridLayoutEngine {
             }
             return true
         }
+
         fun mark(cx: Int, cy: Int, sx: Int, sy: Int) {
-            ensureRow(cy + sy - 1)
             for (y in cy until cy + sy) {
                 for (x in cx until cx + sx) {
                     occupied[y][x] = true
@@ -96,44 +96,53 @@ object GridLayoutEngine {
         )
 
         val placed = ArrayList<PlacedGridItem>(prioritized.size)
-        val unplaced = ArrayList<HomeItemEntity>()
+        val deferred = ArrayList<HomeItemEntity>()
 
-        // Pass 1: honor valid saved (cellX, cellY) inside cols x rows
+        // Pass 1: honor valid saved (cellX, cellY) strictly inside cols x rows
         for (item in prioritized) {
             val (sx, sy) = itemSpan(item, safeCols, safeRows)
             val cx = item.cellX
             val cy = item.cellY
-            if (canFit(cx, cy, sx, sy, safeRows)) {
+            if (canFit(cx, cy, sx, sy)) {
                 mark(cx, cy, sx, sy)
                 placed.add(PlacedGridItem(item, cx, cy, sx, sy))
             } else {
-                unplaced.add(item)
+                deferred.add(item)
             }
         }
 
-        // Pass 2: place colliding/overflow items into nearest free slots (first inside safeRows, then overflow below if page is overfull)
-        for (item in unplaced) {
+        // Pass 2: place colliding items into free slots strictly inside safeRows; any remainder overflows
+        val overflow = ArrayList<HomeItemEntity>()
+        for (item in deferred) {
             val (sx, sy) = itemSpan(item, safeCols, safeRows)
             var found: Pair<Int, Int>? = null
-            var searchMaxRows = safeRows
-            while (found == null) {
-                outer@ for (y in 0..(searchMaxRows - sy).coerceAtLeast(0)) {
-                    for (x in 0..(safeCols - sx)) {
-                        if (canFit(x, y, sx, sy, searchMaxRows)) {
-                            found = x to y
-                            break@outer
-                        }
+            outer@ for (y in 0..(safeRows - sy)) {
+                for (x in 0..(safeCols - sx)) {
+                    if (canFit(x, y, sx, sy)) {
+                        found = x to y
+                        break@outer
                     }
                 }
-                if (found == null) searchMaxRows += 2
             }
-            val (fx, fy) = found
-            mark(fx, fy, sx, sy)
-            placed.add(PlacedGridItem(item, fx, fy, sx, sy))
+            if (found != null) {
+                mark(found.first, found.second, sx, sy)
+                placed.add(PlacedGridItem(item, found.first, found.second, sx, sy))
+            } else {
+                overflow.add(item)
+            }
         }
 
-        return placed.sortedWith(compareBy<PlacedGridItem>({ it.cellY }, { it.cellX }, { it.item.id }))
+        return OverflowLayoutResult(
+            placed = placed.sortedWith(compareBy<PlacedGridItem>({ it.cellY }, { it.cellX }, { it.item.id })),
+            overflow = overflow
+        )
     }
+
+    fun resolvePageLayout(
+        itemsOnPage: List<HomeItemEntity>,
+        cols: Int,
+        rows: Int
+    ): List<PlacedGridItem> = resolvePageLayoutClamped(itemsOnPage, cols, rows).placed
 
     fun findFirstFreeSlot(
         itemsOnPage: List<HomeItemEntity>,
@@ -171,6 +180,89 @@ object GridLayoutEngine {
             }
         }
         return null
+    }
+
+    /**
+     * Ensures no item or widget has coordinates outside [cols] x [rows] on any page.
+     * Any item extending past [rows] or colliding on a full page is moved cleanly to the
+     * nearest free slot on subsequent side horizontal pages, preserving well-placed items.
+     */
+    suspend fun normalizeOverflowToSidePages(
+        homeDao: HomeDao,
+        cols: Int,
+        rows: Int
+    ) = withContext(Dispatchers.IO) {
+        val safeCols = cols.coerceIn(3, 6)
+        val safeRows = rows.coerceIn(4, 8)
+        val all = homeDao.getAllItemsOnce()
+        if (all.isEmpty()) return@withContext
+
+        val topLevel = all.filter {
+            !it.isDock && (it.type == "WIDGET" || it.type == "FOLDER" || it.parentFolderId == null)
+        }
+        if (topLevel.isEmpty()) return@withContext
+
+        val origById = topLevel.associateBy { it.id }
+        val byPage = topLevel.groupBy { it.pageIndex.coerceAtLeast(0) }.toMutableMap()
+        val maxExistingPage = byPage.keys.maxOrNull() ?: 0
+        val pendingCarryOver = ArrayList<HomeItemEntity>()
+        val finalByPage = HashMap<Int, List<PlacedGridItem>>()
+
+        var pageIdx = 0
+        while (pageIdx <= maxExistingPage || pendingCarryOver.isNotEmpty()) {
+            val combinedForPage = ArrayList<HomeItemEntity>()
+            combinedForPage.addAll(byPage[pageIdx].orEmpty())
+            if (pendingCarryOver.isNotEmpty()) {
+                pendingCarryOver.forEach { carry ->
+                    combinedForPage.add(carry.copy(pageIndex = pageIdx, cellX = -1, cellY = -1))
+                }
+                pendingCarryOver.clear()
+            }
+            val result = resolvePageLayoutClamped(combinedForPage, safeCols, safeRows)
+            finalByPage[pageIdx] = result.placed
+            if (result.overflow.isNotEmpty()) {
+                pendingCarryOver.addAll(result.overflow)
+            }
+            pageIdx++
+            if (pageIdx > 40) break
+        }
+
+        val updates = ArrayList<HomeItemEntity>()
+        var highestUsedPage = 0
+        for ((pIdx, placedList) in finalByPage) {
+            if (placedList.isNotEmpty() && pIdx > highestUsedPage) {
+                highestUsedPage = pIdx
+            }
+            for (p in placedList) {
+                val orig = origById[p.item.id] ?: p.item
+                if (orig.pageIndex != pIdx ||
+                    orig.cellX != p.cellX ||
+                    orig.cellY != p.cellY ||
+                    orig.spanX != p.spanX ||
+                    orig.spanY != p.spanY
+                ) {
+                    updates.add(
+                        orig.copy(
+                            pageIndex = pIdx,
+                            cellX = p.cellX,
+                            cellY = p.cellY,
+                            spanX = p.spanX,
+                            spanY = p.spanY
+                        )
+                    )
+                }
+            }
+        }
+
+        val existingPages = homeDao.getPagesOnce().associateBy { it.pageIndex }
+        for (p in 0..highestUsedPage) {
+            if (!existingPages.containsKey(p)) {
+                homeDao.insertPage(PageEntity(pageIndex = p, hidden = false, sortOrder = p))
+            }
+        }
+        if (updates.isNotEmpty()) {
+            homeDao.updateItems(updates)
+        }
     }
 
     /**
@@ -277,5 +369,147 @@ object GridLayoutEngine {
         if (updated.isNotEmpty()) {
             homeDao.updateItems(updated)
         }
+    }
+
+    data class SmartFolderGroupingPlan(
+        val groupedByCategory: Map<AppCategory, List<HomeItemEntity>>,
+        val ungroupedApps: List<HomeItemEntity>
+    )
+
+    fun categoryTintHex(category: AppCategory): Long = when (category) {
+        AppCategory.SOCIAL -> 0x660A84FFL
+        AppCategory.ENTERTAINMENT -> 0x66FF375FL
+        AppCategory.PHOTO_VIDEO -> 0x66FF9F0AL
+        AppCategory.GAMES -> 0x66BF5AF2L
+        AppCategory.PRODUCTIVITY -> 0x6630D158L
+        AppCategory.FINANCE -> 0x6634C759L
+        AppCategory.TRAVEL -> 0x6664D2FFL
+        AppCategory.UTILITIES -> 0x663A3F52L
+        else -> 0x44FFFFFFL
+    }
+
+    fun planSmartFolderGroups(
+        movableApps: List<HomeItemEntity>,
+        categoryByPackage: Map<String, AppCategory>
+    ): SmartFolderGroupingPlan {
+        val grouped = LinkedHashMap<AppCategory, MutableList<HomeItemEntity>>()
+        for (app in movableApps) {
+            val cat = categoryByPackage[app.packageName] ?: AppCategory.OTHER
+            grouped.getOrPut(cat) { mutableListOf() }.add(app)
+        }
+        val folders = LinkedHashMap<AppCategory, List<HomeItemEntity>>()
+        val standalone = mutableListOf<HomeItemEntity>()
+        val categoryOrder = listOf(
+            AppCategory.SOCIAL,
+            AppCategory.ENTERTAINMENT,
+            AppCategory.PHOTO_VIDEO,
+            AppCategory.GAMES,
+            AppCategory.PRODUCTIVITY,
+            AppCategory.FINANCE,
+            AppCategory.TRAVEL,
+            AppCategory.UTILITIES,
+            AppCategory.OTHER
+        )
+        for (cat in categoryOrder) {
+            val items = grouped[cat] ?: continue
+            if (items.size >= 2) {
+                folders[cat] = items
+            } else {
+                standalone.addAll(items)
+            }
+        }
+        grouped.forEach { (cat, items) ->
+            if (!folders.containsKey(cat) && !categoryOrder.contains(cat)) {
+                if (items.size >= 2) folders[cat] = items else standalone.addAll(items)
+            }
+        }
+        return SmartFolderGroupingPlan(
+            groupedByCategory = folders,
+            ungroupedApps = standalone
+        )
+    }
+
+    /**
+     * Organizes all non-dock Home Screen apps into categorized Liquid Glass folders
+     * while preserving Dock apps and Home Screen widgets, then reflows pages neatly.
+     */
+    suspend fun organizeIntoSmartFolders(
+        homeDao: HomeDao,
+        categoryByPackage: Map<String, AppCategory>,
+        cols: Int,
+        rows: Int
+    ) = withContext(Dispatchers.IO) {
+        val all = homeDao.getAllItemsOnce()
+        if (all.isEmpty()) return@withContext
+
+        val movableApps = all
+            .filter { !it.isDock && it.type == "APP" }
+            .sortedWith(compareBy<HomeItemEntity>({ it.pageIndex }, { it.cellY }, { it.cellX }, { it.id }))
+        if (movableApps.isEmpty()) return@withContext
+
+        // Clear old folder placeholders and folder metadata cleanly
+        all.filter { !it.isDock && it.type == "FOLDER" }.forEach { oldFolderItem ->
+            homeDao.deleteItemById(oldFolderItem.id)
+        }
+        homeDao.clearFolders()
+
+        val plan = planSmartFolderGroups(movableApps, categoryByPackage)
+        val itemUpdates = ArrayList<HomeItemEntity>(movableApps.size)
+        val newFolderItems = ArrayList<HomeItemEntity>(plan.groupedByCategory.size)
+
+        var orderIdx = 0
+        for ((cat, catApps) in plan.groupedByCategory) {
+            val folderId = homeDao.insertFolder(
+                FolderEntity(
+                    title = cat.title,
+                    pageIndex = 0,
+                    cellX = orderIdx % cols.coerceIn(3, 6),
+                    cellY = 2 + (orderIdx / cols.coerceIn(3, 6)),
+                    colorHex = categoryTintHex(cat)
+                )
+            )
+            newFolderItems.add(
+                HomeItemEntity(
+                    type = "FOLDER",
+                    pageIndex = 0,
+                    cellX = orderIdx % cols.coerceIn(3, 6),
+                    cellY = 2 + (orderIdx / cols.coerceIn(3, 6)),
+                    spanX = 1,
+                    spanY = 1,
+                    parentFolderId = folderId,
+                    isDock = false
+                )
+            )
+            catApps.forEachIndexed { idx, appItem ->
+                itemUpdates.add(
+                    appItem.copy(
+                        parentFolderId = folderId,
+                        pageIndex = 0,
+                        cellX = idx % cols.coerceIn(3, 6),
+                        cellY = idx / cols.coerceIn(3, 6)
+                    )
+                )
+            }
+            orderIdx++
+        }
+
+        plan.ungroupedApps.forEachIndexed { idx, appItem ->
+            itemUpdates.add(
+                appItem.copy(
+                    parentFolderId = null,
+                    pageIndex = 0,
+                    cellX = (orderIdx + idx) % cols.coerceIn(3, 6),
+                    cellY = 2 + ((orderIdx + idx) / cols.coerceIn(3, 6))
+                )
+            )
+        }
+
+        if (newFolderItems.isNotEmpty()) {
+            homeDao.insertItems(newFolderItems)
+        }
+        if (itemUpdates.isNotEmpty()) {
+            homeDao.updateItems(itemUpdates)
+        }
+        reflowAllPages(homeDao, cols, rows)
     }
 }

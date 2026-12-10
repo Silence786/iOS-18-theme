@@ -185,31 +185,43 @@ fun DynamicIslandPill(
         label = "island_corner"
     )
 
-    val transition = rememberInfiniteTransition(label = "island_wave")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(460, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bar1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bar2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(390, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bar3"
-    )
-    val glowPulse by transition.animateFloat(
-        initialValue = 0.60f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "glow_pulse"
-    )
+    val animateWave = !snapshot.reduceMotion && (expanded || timerState.running || musicPlaying)
+    val bar1: Float
+    val bar2: Float
+    val bar3: Float
+    val glowPulse: Float
+    if (animateWave) {
+        val transition = rememberInfiniteTransition(label = "island_wave")
+        bar1 = transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(460, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "bar1"
+        ).value
+        bar2 = transition.animateFloat(
+            initialValue = 0.9f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "bar2"
+        ).value
+        bar3 = transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.95f,
+            animationSpec = infiniteRepeatable(tween(390, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "bar3"
+        ).value
+        glowPulse = transition.animateFloat(
+            initialValue = 0.60f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "glow_pulse"
+        ).value
+    } else {
+        bar1 = 0.55f
+        bar2 = 0.90f
+        bar3 = 0.45f
+        glowPulse = 0.90f
+    }
 
     val accent = snapshot.effectiveAccentColor()
 

@@ -60,3 +60,35 @@ object VaultPinHasher {
         return diff == 0
     }
 }
+
+@Serializable
+enum class SpeedDialAction(val label: String) {
+    CALL("Call"),
+    WHATSAPP("WhatsApp"),
+    SMS("SMS")
+}
+
+@Serializable
+data class SpeedDialContact(
+    val slotIndex: Int,
+    val name: String,
+    val phone: String,
+    val action: SpeedDialAction = SpeedDialAction.CALL
+) {
+    val sanitizedDigits: String
+        get() = buildString {
+            val trimmed = phone.trim()
+            trimmed.forEachIndexed { index, ch ->
+                if (ch.isDigit() || (ch == '+' && index == 0)) append(ch)
+            }
+        }
+
+    val initials: String
+        get() = name.trim()
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.take(1).uppercase() }
+            .ifBlank { "?" }
+}
+

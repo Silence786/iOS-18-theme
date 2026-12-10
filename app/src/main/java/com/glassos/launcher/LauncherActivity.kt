@@ -130,11 +130,15 @@ class LauncherActivity : AppCompatActivity() {
             val notifications by GlassNotificationListenerService.notifications.collectAsStateWithLifecycle()
             val permState by c.permissionManager.state.collectAsStateWithLifecycle()
             val ccTiles by c.settingsStore.ccTiles.collectAsStateWithLifecycle()
+            val guestModeEnabled by c.settingsStore.guestModeEnabled.collectAsStateWithLifecycle()
+            val guestAllowedApps by c.settingsStore.guestAllowedApps.collectAsStateWithLifecycle()
+            val speedDialContacts by c.settingsStore.speedDialContacts.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
 
             var isControlCenterOpen by remember { mutableStateOf(false) }
             var isStandByOpen by remember { mutableStateOf(false) }
             var pendingLockedLaunch by remember { mutableStateOf<PendingLockedLaunch?>(null) }
+            var pendingExitGuestMode by remember { mutableStateOf(false) }
 
             val roleLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
@@ -153,6 +157,7 @@ class LauncherActivity : AppCompatActivity() {
                 onPauseOrDispose {
                     OverlayService.onInLauncherControlCenterRequested = null
                     LiquidGlassVolumeHudState.isInAppHostActive = false
+                    c.glassEngine.stopSensors()
                     Perf.stopWindowFrameTracking()
                 }
             }
@@ -172,23 +177,29 @@ class LauncherActivity : AppCompatActivity() {
                 c.settingsStore.markLauncherHealthy()
                 c.glassEngine.backdropCache.refreshFromSystemOrFallback()
                 c.permissionManager.refresh()
-                if (Settings.canDrawOverlays(this@LauncherActivity)) {
-                    val svc = Intent(this@LauncherActivity, OverlayService::class.java)
+            }
+
+            LaunchedEffect(snapshot.backgroundOverlayEnabled) {
+                val svc = Intent(this@LauncherActivity, OverlayService::class.java)
+                if (snapshot.backgroundOverlayEnabled && Settings.canDrawOverlays(this@LauncherActivity)) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         runCatching { startForegroundService(svc) }
                     } else {
                         runCatching { startService(svc) }
                     }
+                } else {
+                    runCatching { stopService(svc) }
                 }
             }
 
             BackHandler(
-                enabled = isStandByOpen || pendingLockedLaunch != null || isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
+                enabled = pendingExitGuestMode || isStandByOpen || pendingLockedLaunch != null || isEditMode || openFolderId != null || isSearchOpen || isShadeOpen ||
                     isControlCenterOpen || isWidgetGalleryOpen || isPageOverviewOpen ||
                     quickActionItem != null || editingAppItem != null ||
                     resizingFolderItemId != null || editingFolderId != null || showCustomizeSheet
             ) {
                 when {
+                    pendingExitGuestMode -> pendingExitGuestMode = false
                     isStandByOpen -> isStandByOpen = false
                     pendingLockedLaunch != null -> pendingLockedLaunch = null
                     isControlCenterOpen -> isControlCenterOpen = false
@@ -207,7 +218,7 @@ class LauncherActivity : AppCompatActivity() {
             }
 
             GlassThemeProvider(snapshot = snapshot, engine = c.glassEngine) {
-                val overlayActive = isControlCenterOpen || isShadeOpen || isStandByOpen || quickActionItem != null || pendingLockedLaunch != null
+                val overlayActive = isControlCenterOpen || isShadeOpen || isStandByOpen || quickActionItem != null || pendingLockedLaunch != null || pendingExitGuestMode
                 val launchAnim by isLaunchingApp
                 val returnTick by returnTriggerId
                 val returnScale = remember { Animatable(1f) }
@@ -370,7 +381,9 @@ class LauncherActivity : AppCompatActivity() {
                                         runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
                                     }
                             },
-                            onSetEditMode = viewModel::setEditMode,
+                            onSetEditMode = { active ->
+                                if (!guestModeEnabled) viewModel.setEditMode(active)
+                            },
                             onOpenFolder = viewModel::openFolder,
                             onRenameFolder = viewModel::renameFolder,
                             onUpdateFolderAppearance = viewModel::updateFolderAppearance,
@@ -393,13 +406,21 @@ class LauncherActivity : AppCompatActivity() {
                             onCreateFolder = viewModel::createFolderFromDrop,
                             onUpdateAppearance = c.settingsStore::update,
                             onSetSearchOpen = viewModel::setSearchOpen,
-                            onSetWidgetGalleryOpen = viewModel::setWidgetGalleryOpen,
-                            onSetPageOverviewOpen = viewModel::setPageOverviewOpen,
-                            onSetQuickActionItem = viewModel::setQuickActionItem,
+                            onSetWidgetGalleryOpen = { open ->
+                                if (!guestModeEnabled || !open) viewModel.setWidgetGalleryOpen(open)
+                            },
+                            onSetPageOverviewOpen = { open ->
+                                if (!guestModeEnabled || !open) viewModel.setPageOverviewOpen(open)
+                            },
+                            onSetQuickActionItem = { qa ->
+                                if (!guestModeEnabled || qa == null) viewModel.setQuickActionItem(qa)
+                            },
                             onSetEditingAppItem = viewModel::setEditingAppItem,
                             onSetResizingFolderItemId = viewModel::setResizingFolderItemId,
                             onSetEditingFolderId = viewModel::setEditingFolderId,
-                            onSetShowCustomizeSheet = viewModel::setShowCustomizeSheet,
+                            onSetShowCustomizeSheet = { show ->
+                                if (!guestModeEnabled || !show) viewModel.setShowCustomizeSheet(show)
+                            },
                             onAddBuiltInWidget = viewModel::addBuiltInWidget,
                             onTogglePageVisibility = viewModel::togglePageVisibility,
                             onAddPage = viewModel::addPage,
@@ -408,9 +429,13 @@ class LauncherActivity : AppCompatActivity() {
                                 isControlCenterOpen = true
                             },
                             onOpenNotificationShade = { viewModel.setNotificationShadeOpen(true) },
-                            onOpenStandBy = { isStandByOpen = true },
+                            onOpenStandBy = {
+                                if (!guestModeEnabled) isStandByOpen = true
+                            },
                             onOpenVault = {
-                                executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
+                                if (!guestModeEnabled) {
+                                    executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
+                                }
                             },
                             onDoubleTapLock = {
                                 if (!GlassAccessibilityService.triggerLockScreen()) {
@@ -430,6 +455,13 @@ class LauncherActivity : AppCompatActivity() {
                             onLaunchShortcut = viewModel::launchShortcut,
                             getAppShortcuts = viewModel::getAppShortcuts,
                             onCustomizeAppItem = viewModel::updateAppCustomAppearance,
+                            speedDialContacts = speedDialContacts,
+                            onSaveSpeedDialContact = c.settingsStore::upsertSpeedDialContact,
+                            onRemoveSpeedDialContact = c.settingsStore::removeSpeedDialContact,
+                            onOrganizeSmartFolders = viewModel::organizeAppsIntoSmartFolders,
+                            guestModeEnabled = guestModeEnabled,
+                            guestAllowedApps = guestAllowedApps,
+                            onRequestExitGuestMode = { pendingExitGuestMode = true },
                             renderQuickActionOverlayInternally = false
                         )
                     }
@@ -555,6 +587,8 @@ class LauncherActivity : AppCompatActivity() {
                             activeTiles = ccTiles,
                             settingsStore = c.settingsStore,
                             useInternalBlurBackdrop = true,
+                            guestModeEnabled = guestModeEnabled,
+                            onRequestExitGuestMode = { pendingExitGuestMode = true },
                             onOpenStandBy = { isStandByOpen = true },
                             onOpenVault = {
                                 executeUnlockedLaunch(packageName, "", android.os.Process.myUserHandle(), null, hubRoute = "vault")
@@ -632,6 +666,40 @@ class LauncherActivity : AppCompatActivity() {
                                 },
                                 onCancel = { pendingLockedLaunch = null }
                             )
+                        }
+                    }
+
+                    // Guest Mode Exit PIN Gate Overlay
+                    AnimatedVisibility(
+                        visible = pendingExitGuestMode,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(130))
+                    ) {
+                        if (pendingExitGuestMode) {
+                            if (c.settingsStore.hasVaultPin()) {
+                                LiquidGlassPinGate(
+                                    title = "Exit Guest Mode",
+                                    subtitle = "Enter your 4-digit PIN to return to full Home",
+                                    isCreateMode = false,
+                                    verifyPin = c.settingsStore::verifyVaultPin,
+                                    onCreatePin = {},
+                                    onUnlocked = {
+                                        pendingExitGuestMode = false
+                                        c.settingsStore.setGuestModeEnabled(false)
+                                        Toast.makeText(
+                                            this@LauncherActivity,
+                                            "Guest Mode turned off",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onCancel = { pendingExitGuestMode = false }
+                                )
+                            } else {
+                                LaunchedEffect(Unit) {
+                                    pendingExitGuestMode = false
+                                    c.settingsStore.setGuestModeEnabled(false)
+                                }
+                            }
                         }
                     }
 

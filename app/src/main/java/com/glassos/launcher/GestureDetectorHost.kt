@@ -1,19 +1,18 @@
 package com.glassos.launcher
 
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -32,10 +31,16 @@ fun GestureDetectorHost(
     isTouchBlockedByChild: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit
 ) {
-    var accumDy by remember { mutableFloatStateOf(0f) }
-    var accumDx by remember { mutableFloatStateOf(0f) }
-    var startX by remember { mutableFloatStateOf(0f) }
-    var dragStartedOnChild by remember { mutableFloatStateOf(0f) }
+    val latestSwipeDownLeft by rememberUpdatedState(onSwipeDownLeft)
+    val latestSwipeDownRight by rememberUpdatedState(onSwipeDownRight)
+    val latestSwipeDownCenter by rememberUpdatedState(onSwipeDownCenter)
+    val latestSwipeUp by rememberUpdatedState(onSwipeUp)
+    val latestDoubleTap by rememberUpdatedState(onDoubleTapEmpty)
+    val latestPinchIn by rememberUpdatedState(onPinchIn)
+    val latestLongPress by rememberUpdatedState(onLongPressEmpty)
+    val latestVertDelta by rememberUpdatedState(onVerticalDragDelta)
+    val latestVertEnd by rememberUpdatedState(onVerticalDragEnd)
+    val latestBlocked by rememberUpdatedState(isTouchBlockedByChild)
 
     Box(
         modifier = modifier
@@ -43,7 +48,7 @@ fun GestureDetectorHost(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
-                        if (!isTouchBlockedByChild()) onDoubleTapEmpty()
+                        if (!latestBlocked()) latestDoubleTap()
                     },
                     onLongPress = { offset ->
                         val edgeMargin = 48.dp.toPx()
@@ -51,8 +56,8 @@ fun GestureDetectorHost(
                             offset.x < (size.width - edgeMargin) &&
                             offset.y > edgeMargin &&
                             offset.y < (size.height - edgeMargin)
-                        if (inSafeCenter && !isTouchBlockedByChild()) {
-                            onLongPressEmpty()
+                        if (inSafeCenter && !latestBlocked()) {
+                            latestLongPress()
                         }
                     }
                 )
@@ -65,12 +70,12 @@ fun GestureDetectorHost(
                         val event = awaitPointerEvent()
                         val pressedCount = event.changes.count { it.pressed }
                         if (pressedCount == 0) break
-                        if (pressedCount >= 2 && !triggered && !isTouchBlockedByChild()) {
+                        if (pressedCount >= 2 && !triggered && !latestBlocked()) {
                             val zoomChange = event.calculateZoom()
                             cumulativeZoom *= zoomChange
                             if (cumulativeZoom < 0.85f) {
                                 triggered = true
-                                onPinchIn()
+                                latestPinchIn()
                                 event.changes.forEach { it.consume() }
                             }
                         }
@@ -78,47 +83,77 @@ fun GestureDetectorHost(
                 }
             }
             .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        accumDy = 0f
-                        accumDx = 0f
-                        startX = offset.x
-                        dragStartedOnChild = if (isTouchBlockedByChild()) 1f else 0f
-                    },
-                    onDrag = { change, dragAmount ->
-                        if (isTouchBlockedByChild() || dragStartedOnChild > 0.5f) {
-                            dragStartedOnChild = 1f
-                            return@detectDragGestures
-                        }
-                        accumDx += dragAmount.x
-                        accumDy += dragAmount.y
-                        if (abs(accumDy) > 28f && abs(accumDy) > abs(accumDx) * 1.15f) {
-                            onVerticalDragDelta(accumDy)
-                        }
-                        if (abs(accumDy) > 85f && abs(accumDy) > abs(accumDx) * 1.3f) {
-                            change.consume()
-                        }
-                    },
-                    onDragCancel = {
-                        onVerticalDragEnd()
-                    },
-                    onDragEnd = {
-                        onVerticalDragEnd()
-                        if (dragStartedOnChild > 0.5f || isTouchBlockedByChild()) return@detectDragGestures
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        if (accumDy > 84f && abs(accumDy) > abs(accumDx)) {
-                            val relX = startX / w
-                            when {
-                                relX > 0.56f -> onSwipeDownRight()
-                                relX < 0.28f -> onSwipeDownLeft()
-                                else -> onSwipeDownCenter()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    if (latestBlocked()) return@awaitEachGesture
+
+                    val startX = down.position.x
+                    val slop = viewConfiguration.touchSlop
+                    var accumDx = 0f
+                    var accumDy = 0f
+                    var verticalLocked = false
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.count { it.pressed }
+                            if (pressed > 1) {
+                                // Multi-touch pinch belongs to pinch detector
+                                if (verticalLocked) {
+                                    latestVertEnd()
+                                }
+                                return@awaitEachGesture
                             }
-                        } else if (accumDy < -120f && abs(accumDy) > abs(accumDx)) {
-                            onSwipeUp()
+                            val ch = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (ch == null || !ch.pressed) {
+                                break
+                            }
+                            if (!verticalLocked && (ch.isConsumed || latestBlocked())) {
+                                // Yield immediately if HorizontalPager or a child already claimed this gesture
+                                return@awaitEachGesture
+                            }
+
+                            val delta = ch.positionChange()
+                            accumDx += delta.x
+                            accumDy += delta.y
+
+                            if (!verticalLocked) {
+                                if (abs(accumDx) > slop && abs(accumDx) >= abs(accumDy) * 1.05f) {
+                                    // Horizontal swipe: yield 100% cleanly to HorizontalPager
+                                    return@awaitEachGesture
+                                }
+                                if (abs(accumDy) > slop && abs(accumDy) > abs(accumDx) * 1.35f) {
+                                    verticalLocked = true
+                                }
+                            }
+
+                            if (verticalLocked) {
+                                ch.consume()
+                                latestVertDelta(accumDy)
+                            }
+                        }
+                    } finally {
+                        if (verticalLocked) {
+                            latestVertEnd()
                         }
                     }
-                )
+
+                    if (verticalLocked && !latestBlocked()) {
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        if (accumDy > 80f && abs(accumDy) > abs(accumDx)) {
+                            val relX = startX / w
+                            when {
+                                relX > 0.56f -> latestSwipeDownRight()
+                                relX < 0.28f -> latestSwipeDownLeft()
+                                else -> latestSwipeDownCenter()
+                            }
+                        } else if (accumDy < -115f && abs(accumDy) > abs(accumDx)) {
+                            latestSwipeUp()
+                        }
+                    }
+                }
             },
         content = content
     )
 }
+

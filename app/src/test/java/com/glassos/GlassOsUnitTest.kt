@@ -41,7 +41,8 @@ class GlassOsUnitTest {
             dynamicIslandEnabled = true,
             reduceTransparency = true,
             lockClockColorHex = 0xFF64D2FF,
-            lockClockBold = false
+            lockClockBold = false,
+            backgroundOverlayEnabled = true
         )
         val pkg = ThemePackage(
             id = "test-id-1",
@@ -64,6 +65,7 @@ class GlassOsUnitTest {
         assertEquals(original.reduceTransparency, decoded.snapshot.reduceTransparency)
         assertEquals(original.lockClockColorHex, decoded.snapshot.lockClockColorHex)
         assertEquals(original.lockClockBold, decoded.snapshot.lockClockBold)
+        assertTrue(decoded.snapshot.backgroundOverlayEnabled)
     }
 
     @Test
@@ -336,6 +338,7 @@ class GlassOsUnitTest {
         val defaults = ThemeSnapshot()
         assertTrue(defaults.hideStatusBar)
         assertTrue(defaults.liquidVolumeHudEnabled)
+        assertFalse(defaults.backgroundOverlayEnabled)
         assertEquals(120, defaults.targetFps)
     }
 
@@ -437,5 +440,91 @@ class GlassOsUnitTest {
         val reset = com.glassos.overlay.DynamicIslandLiveState.timer.value
         assertEquals(60, reset.remainingSeconds)
         assertFalse(reset.running)
+    }
+
+    @Test
+    fun gridLayoutClampedNeverPlacesItemsBelowScreenRows() {
+        val cols = 4
+        val rows = 6
+        val items = mutableListOf<HomeItemEntity>()
+        // Two 2x2 widgets fill rows 0..1 (8 slots), leaving 16 slots (4*4) on this page
+        items.add(HomeItemEntity(id = 100, type = "WIDGET", pageIndex = 0, cellX = 0, cellY = 0, spanX = 2, spanY = 2))
+        items.add(HomeItemEntity(id = 101, type = "WIDGET", pageIndex = 0, cellX = 2, cellY = 0, spanX = 2, spanY = 2))
+        // Add 20 apps (some pre-saved below screen at cellY = 6 or 7)
+        for (i in 0 until 20) {
+            items.add(
+                HomeItemEntity(
+                    id = 200L + i,
+                    type = "APP",
+                    packageName = "com.test.app$i",
+                    pageIndex = 0,
+                    cellX = i % cols,
+                    cellY = 2 + (i / cols) // last 4 have cellY = 6 (below screen!)
+                )
+            )
+        }
+
+        val result = GridLayoutEngine.resolvePageLayoutClamped(items, cols = cols, rows = rows)
+        assertEquals(18, result.placed.size) // 2 widgets + 16 apps fit inside 4x6
+        assertEquals(4, result.overflow.size) // 4 excess apps overflow cleanly to side page
+        assertTrue(result.placed.all { it.cellY >= 0 && it.cellY + it.spanY <= rows })
+
+        // Standard resolvePageLayout matches placed list and also respects strict bounds
+        val directPlaced = GridLayoutEngine.resolvePageLayout(items, cols = cols, rows = rows)
+        assertEquals(result.placed.size, directPlaced.size)
+        assertTrue(directPlaced.all { it.cellY + it.spanY <= rows })
+    }
+
+    @Test
+    fun smartFolderPlannerGroupsTwoOrMoreAppsAndKeepsSinglesStandalone() {
+        val apps = listOf(
+            HomeItemEntity(id = 1, type = "APP", packageName = "com.whatsapp"),
+            HomeItemEntity(id = 2, type = "APP", packageName = "org.telegram.messenger"),
+            HomeItemEntity(id = 3, type = "APP", packageName = "com.google.android.youtube"),
+            HomeItemEntity(id = 4, type = "APP", packageName = "com.spotify.music"),
+            HomeItemEntity(id = 5, type = "APP", packageName = "com.android.calculator2")
+        )
+        val categories = mapOf(
+            "com.whatsapp" to com.glassos.launcher.AppCategory.SOCIAL,
+            "org.telegram.messenger" to com.glassos.launcher.AppCategory.SOCIAL,
+            "com.google.android.youtube" to com.glassos.launcher.AppCategory.ENTERTAINMENT,
+            "com.spotify.music" to com.glassos.launcher.AppCategory.ENTERTAINMENT,
+            "com.android.calculator2" to com.glassos.launcher.AppCategory.UTILITIES
+        )
+
+        val plan = GridLayoutEngine.planSmartFolderGroups(apps, categories)
+        assertEquals(2, plan.groupedByCategory.size)
+        assertEquals(2, plan.groupedByCategory[com.glassos.launcher.AppCategory.SOCIAL]?.size)
+        assertEquals(2, plan.groupedByCategory[com.glassos.launcher.AppCategory.ENTERTAINMENT]?.size)
+        assertEquals(1, plan.ungroupedApps.size)
+        assertEquals("com.android.calculator2", plan.ungroupedApps.first().packageName)
+    }
+
+    @Test
+    fun speedDialContactsRoundTripAndSanitizeDigits() {
+        val contacts = listOf(
+            com.glassos.vault.SpeedDialContact(
+                slotIndex = 0,
+                name = "Ali Khan",
+                phone = "+92 (300) 123-4567",
+                action = com.glassos.vault.SpeedDialAction.WHATSAPP
+            ),
+            com.glassos.vault.SpeedDialContact(
+                slotIndex = 1,
+                name = "Home",
+                phone = "042-3555-1234",
+                action = com.glassos.vault.SpeedDialAction.CALL
+            )
+        )
+        assertEquals("+923001234567", contacts[0].sanitizedDigits)
+        assertEquals("AK", contacts[0].initials)
+        assertEquals("H", contacts[1].initials)
+
+        val encoded = com.glassos.data.SettingsStore.encodeSpeedDialJson(contacts)
+        val decoded = com.glassos.data.SettingsStore.decodeSpeedDialJson(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("Ali Khan", decoded[0].name)
+        assertEquals(com.glassos.vault.SpeedDialAction.WHATSAPP, decoded[0].action)
+        assertEquals("04235551234", decoded[1].sanitizedDigits)
     }
 }

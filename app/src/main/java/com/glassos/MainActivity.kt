@@ -6,13 +6,13 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -39,11 +39,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,10 +138,10 @@ class MainActivity : AppCompatActivity() {
         val initialTab = when {
             explicitAction == "com.glassos.action.OPEN_WALLPAPERS" ||
                 explicitRoute == "wallpapers" -> 0
+            explicitRoute == "themes" -> 1
             explicitRoute == "vault" -> 2
-            explicitRoute == "themes" -> 3
             explicitAction == "com.glassos.action.OPEN_SETTINGS" ||
-                explicitRoute != null -> 4
+                explicitRoute != null -> 3
             else -> 0
         }
 
@@ -157,15 +158,13 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val snapshot by c.settingsStore.snapshot.collectAsStateWithLifecycle()
-            val permState by c.permissionManager.state.collectAsStateWithLifecycle()
             val hubApps by settingsViewModel.installedApps.collectAsStateWithLifecycle()
             val hubIcons by settingsViewModel.appIconPreviews.collectAsStateWithLifecycle()
             var activeTab by remember { mutableIntStateOf(initialTab) }
+            var showLockStudio by remember { mutableStateOf(explicitRoute == "studio") }
 
-            val roleLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.StartActivityForResult()
-            ) {
-                c.permissionManager.refresh()
+            BackHandler(enabled = showLockStudio) {
+                showLockStudio = false
             }
 
             LifecycleResumeEffect(Unit) {
@@ -174,6 +173,7 @@ class MainActivity : AppCompatActivity() {
                 c.permissionManager.refresh()
                 onPauseOrDispose {
                     LiquidGlassVolumeHudState.isInAppHostActive = false
+                    c.glassEngine.stopSensors()
                     Perf.stopWindowFrameTracking()
                 }
             }
@@ -181,13 +181,18 @@ class MainActivity : AppCompatActivity() {
             LaunchedEffect(Unit) {
                 c.glassEngine.backdropCache.refreshFromSystemOrFallback()
                 c.permissionManager.refresh()
-                if (Settings.canDrawOverlays(this@MainActivity)) {
-                    val svc = Intent(this@MainActivity, OverlayService::class.java)
+            }
+
+            LaunchedEffect(snapshot.backgroundOverlayEnabled) {
+                val svc = Intent(this@MainActivity, OverlayService::class.java)
+                if (snapshot.backgroundOverlayEnabled && Settings.canDrawOverlays(this@MainActivity)) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         runCatching { startForegroundService(svc) }
                     } else {
                         runCatching { startService(svc) }
                     }
+                } else {
+                    runCatching { stopService(svc) }
                 }
             }
 
@@ -216,19 +221,40 @@ class MainActivity : AppCompatActivity() {
                             .statusBarsPadding()
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Top Bar: Silence branding + Dark Mode Toggle + Apply Default Launcher + Launch Home Pill
+                            // Clean, minimal top header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = stringResource(R.string.developed_by_silence),
-                                    color = Color.White.copy(alpha = 0.70f),
-                                    style = textStyles.caption2
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (showLockStudio) {
+                                        Box(
+                                            modifier = Modifier
+                                                .glassPressScale()
+                                                .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                                                .clickable { showLockStudio = false }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = "Back",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (showLockStudio) stringResource(R.string.nav_studio) else stringResource(R.string.app_name),
+                                        color = Color.White,
+                                        style = textStyles.headline
+                                    )
+                                }
 
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -254,33 +280,14 @@ class MainActivity : AppCompatActivity() {
                                         )
                                     }
 
-                                    AnimatedVisibility(visible = !permState.isDefaultLauncher) {
-                                        Row(
-                                            modifier = Modifier
-                                                .glassPressScale()
-                                                .liquidGlass(
-                                                    cornerRadius = GlassRadii.xlarge,
-                                                    tintLevel = GlassTintLevel.THICK,
-                                                    accentTint = snapshot.effectiveAccentColor()
-                                                )
-                                                .clickable {
-                                                    runCatching {
-                                                        roleLauncher.launch(c.permissionManager.buildDefaultLauncherIntent())
-                                                    }.onFailure {
-                                                        runCatching { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-                                                    }
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text("Set Default Home", color = Color.White, style = textStyles.caption1)
-                                        }
-                                    }
-
                                     Row(
                                         modifier = Modifier
                                             .glassPressScale()
-                                            .liquidGlass(cornerRadius = GlassRadii.xlarge, tintLevel = GlassTintLevel.THIN)
+                                            .liquidGlass(
+                                                cornerRadius = GlassRadii.xlarge,
+                                                tintLevel = GlassTintLevel.REGULAR,
+                                                accentTint = snapshot.effectiveAccentColor()
+                                            )
                                             .clickable {
                                                 launchGlassActivity(Intent(this@MainActivity, LauncherActivity::class.java))
                                             }
@@ -288,112 +295,112 @@ class MainActivity : AppCompatActivity() {
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.Home, contentDescription = null, tint = snapshot.effectiveAccentColor(), modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Home, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Open Home", color = Color.White, style = textStyles.caption1)
+                                        Text("Home", color = Color.White, style = textStyles.caption1)
                                     }
                                 }
                             }
 
                             Box(modifier = Modifier.weight(1f)) {
-                                AnimatedContent(
-                                    targetState = activeTab,
-                                    transitionSpec = {
-                                        val forward = targetState >= initialState
-                                        (slideInHorizontally(tween(240)) { w -> if (forward) w / 5 else -w / 5 } +
-                                            fadeIn(tween(220)) +
-                                            scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
-                                            (slideOutHorizontally(tween(180)) { w -> if (forward) -w / 6 else w / 6 } +
-                                                fadeOut(tween(150)))
-                                    },
-                                    label = "hub_tab_transition"
-                                ) { tab ->
-                                    when (tab) {
-                                        0 -> WallpaperHubScreen(
-                                            repository = c.wallpaperRepository,
-                                            applier = c.wallpaperApplier,
-                                            settingsStore = c.settingsStore
-                                        )
-                                        1 -> LockScreenStudioScreen(
-                                            wallpaperRepository = c.wallpaperRepository,
-                                            wallpaperApplier = c.wallpaperApplier,
-                                            settingsStore = c.settingsStore
-                                        )
-                                        2 -> VaultScreen(
-                                            settingsStore = c.settingsStore,
-                                            vaultRepository = c.vaultRepository,
-                                            installedApps = hubApps,
-                                            iconPreviews = hubIcons,
-                                            onLaunchHiddenApp = { appInfo ->
-                                                val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
-                                                if (launchIntent != null) {
-                                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    launchGlassActivity(launchIntent)
+                                if (showLockStudio) {
+                                    LockScreenStudioScreen(
+                                        wallpaperRepository = c.wallpaperRepository,
+                                        wallpaperApplier = c.wallpaperApplier,
+                                        settingsStore = c.settingsStore
+                                    )
+                                } else {
+                                    AnimatedContent(
+                                        targetState = activeTab,
+                                        transitionSpec = {
+                                            val forward = targetState >= initialState
+                                            (slideInHorizontally(tween(220)) { w -> if (forward) w / 6 else -w / 6 } +
+                                                fadeIn(tween(200)) +
+                                                scaleIn(initialScale = 0.98f, animationSpec = tween(200))) togetherWith
+                                                (slideOutHorizontally(tween(160)) { w -> if (forward) -w / 6 else w / 6 } +
+                                                    fadeOut(tween(140)))
+                                        },
+                                        label = "hub_tab_transition"
+                                    ) { tab ->
+                                        when (tab) {
+                                            0 -> WallpaperHubScreen(
+                                                repository = c.wallpaperRepository,
+                                                applier = c.wallpaperApplier,
+                                                settingsStore = c.settingsStore
+                                            )
+                                            1 -> SettingsScreen(
+                                                viewModel = settingsViewModel,
+                                                initialCategory = SettingsCategory.THEMES,
+                                                onOpenVault = { activeTab = 2 },
+                                                onOpenLockStudio = { showLockStudio = true }
+                                            )
+                                            2 -> VaultScreen(
+                                                settingsStore = c.settingsStore,
+                                                vaultRepository = c.vaultRepository,
+                                                installedApps = hubApps,
+                                                iconPreviews = hubIcons,
+                                                onLaunchHiddenApp = { appInfo ->
+                                                    val launchIntent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
+                                                    if (launchIntent != null) {
+                                                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        launchGlassActivity(launchIntent)
+                                                    }
                                                 }
-                                            }
-                                        )
-                                        3 -> SettingsScreen(
-                                            viewModel = settingsViewModel,
-                                            initialCategory = SettingsCategory.THEMES,
-                                            onOpenVault = { activeTab = 2 }
-                                        )
-                                        else -> SettingsScreen(
-                                            viewModel = settingsViewModel,
-                                            initialCategory = initialCategory,
-                                            onOpenVault = { activeTab = 2 }
-                                        )
+                                            )
+                                            else -> SettingsScreen(
+                                                viewModel = settingsViewModel,
+                                                initialCategory = initialCategory,
+                                                onOpenVault = { activeTab = 2 },
+                                                onOpenLockStudio = { showLockStudio = true }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Floating Glass Bottom Navigation Bar
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .liquidGlass(cornerRadius = GlassRadii.dock, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            HubNavItem(
-                                icon = Icons.Rounded.Wallpaper,
-                                label = stringResource(R.string.nav_wallpapers),
-                                selected = activeTab == 0,
-                                accent = snapshot.effectiveAccentColor(),
-                                onClick = { activeTab = 0 }
-                            )
-                            HubNavItem(
-                                icon = Icons.Rounded.LockClock,
-                                label = stringResource(R.string.nav_studio),
-                                selected = activeTab == 1,
-                                accent = snapshot.effectiveAccentColor(),
-                                onClick = { activeTab = 1 }
-                            )
-                            HubNavItem(
-                                icon = Icons.Rounded.Lock,
-                                label = stringResource(R.string.nav_vault),
-                                selected = activeTab == 2,
-                                accent = snapshot.effectiveAccentColor(),
-                                onClick = { activeTab = 2 }
-                            )
-                            HubNavItem(
-                                icon = Icons.Rounded.Palette,
-                                label = stringResource(R.string.nav_themes),
-                                selected = activeTab == 3,
-                                accent = snapshot.effectiveAccentColor(),
-                                onClick = { activeTab = 3 }
-                            )
-                            HubNavItem(
-                                icon = Icons.Rounded.Settings,
-                                label = stringResource(R.string.nav_settings),
-                                selected = activeTab == 4,
-                                accent = snapshot.effectiveAccentColor(),
-                                onClick = { activeTab = 4 }
-                            )
+                        // Clean 4-Tab Floating Glass Bottom Bar
+                        if (!showLockStudio) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .liquidGlass(cornerRadius = GlassRadii.dock, tintLevel = GlassTintLevel.REGULAR, useLiveBlur = false)
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                HubNavItem(
+                                    icon = Icons.Rounded.Wallpaper,
+                                    label = stringResource(R.string.nav_wallpapers),
+                                    selected = activeTab == 0,
+                                    accent = snapshot.effectiveAccentColor(),
+                                    onClick = { activeTab = 0 }
+                                )
+                                HubNavItem(
+                                    icon = Icons.Rounded.Palette,
+                                    label = stringResource(R.string.nav_themes),
+                                    selected = activeTab == 1,
+                                    accent = snapshot.effectiveAccentColor(),
+                                    onClick = { activeTab = 1 }
+                                )
+                                HubNavItem(
+                                    icon = Icons.Rounded.Lock,
+                                    label = stringResource(R.string.nav_vault),
+                                    selected = activeTab == 2,
+                                    accent = snapshot.effectiveAccentColor(),
+                                    onClick = { activeTab = 2 }
+                                )
+                                HubNavItem(
+                                    icon = Icons.Rounded.Settings,
+                                    label = stringResource(R.string.nav_settings),
+                                    selected = activeTab == 3,
+                                    accent = snapshot.effectiveAccentColor(),
+                                    onClick = { activeTab = 3 }
+                                )
+                            }
                         }
 
                         LiquidGlassVolumeBarOverlay(alignRightSide = true)

@@ -584,6 +584,15 @@ object SettingsSchema {
             setter = { s, v -> s.copy(dynamicIslandScale = v) }
         ),
         SettingItem.Toggle(
+            key = "background_overlay_enabled",
+            category = SettingsCategory.CONTROL_CENTER,
+            title = "Background Edge Overlay Service",
+            subtitle = "Keep Control Center edge swipe & wake lock screen active outside Silence Launcher (off saves battery)",
+            keywords = "background service running battery overlay edge",
+            getter = { it.backgroundOverlayEnabled },
+            setter = { s, v -> s.copy(backgroundOverlayEnabled = v) }
+        ),
+        SettingItem.Toggle(
             key = "lock_screen_overlay",
             category = SettingsCategory.CONTROL_CENTER,
             title = "iOS Lock Screen & Dynamic Island on Wake",
