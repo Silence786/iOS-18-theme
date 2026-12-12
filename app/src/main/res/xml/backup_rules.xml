@@ -2,5 +2,4 @@
 <full-backup-content>
     <include domain="database" path="glassos.db" />
     <include domain="sharedpref" path="glassos_prefs.xml" />
-    <exclude domain="sharedpref" path="glassos_encrypted_keys.xml" />
 </full-backup-content>

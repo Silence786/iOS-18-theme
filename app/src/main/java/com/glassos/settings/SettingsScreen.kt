@@ -306,6 +306,46 @@ fun SettingsScreen(
                             )
                         }
 
+                        // Dark Icons (iOS 18) vs Original Mobile Icons Row
+                        val isDarkIcons = snapshot.iconStyle == IconStyle.IOS_DARK || snapshot.useBuiltInIosDarkPack
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color(0xFFBF5AF2), modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Dark Icons", color = Color.White, style = textStyles.headline)
+                                    Text(
+                                        if (isDarkIcons) "On · iOS 18 Dark icons" else "Off · Original mobile icons",
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        style = textStyles.caption2
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isDarkIcons,
+                                onCheckedChange = { enabled ->
+                                    Haptics.perform(view, Haptics.Type.TAP, snapshot.hapticStrength)
+                                    viewModel.applySettingUpdate {
+                                        if (enabled) {
+                                            it.copy(iconStyle = IconStyle.IOS_DARK, useBuiltInIosDarkPack = true)
+                                        } else {
+                                            it.copy(iconStyle = IconStyle.ORIGINAL, useBuiltInIosDarkPack = false)
+                                        }
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "Dark Icons enabled" else "Original mobile icons restored",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier.testTag("settings_quick_dark_icons_switch")
+                            )
+                        }
+
                         // Background Service Off/On Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),

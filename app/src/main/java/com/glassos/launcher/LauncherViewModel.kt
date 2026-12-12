@@ -678,6 +678,9 @@ class LauncherViewModel(
                 val liveSource = all.find { it.id == source.id } ?: return@withLock
                 val liveTarget = all.find { it.id == target.id } ?: return@withLock
 
+                val oldFolderId = liveSource.parentFolderId
+                val comesFromFolder = oldFolderId != null
+
                 // Both in Dock -> shift cleanly within Dock
                 if (liveSource.isDock && liveTarget.isDock) {
                     val dockOrdered = all
@@ -697,30 +700,52 @@ class LauncherViewModel(
                     return@withLock
                 }
 
-                // Cross between Dock and Grid -> clean position swap
+                // Cross between Dock and Grid/Folder -> clean position swap (never push a Dock item back into a folder)
                 if (liveSource.isDock != liveTarget.isDock) {
-                    val updatedSource = liveSource.copy(
-                        pageIndex = liveTarget.pageIndex,
-                        cellX = liveTarget.cellX,
-                        cellY = liveTarget.cellY,
-                        isDock = liveTarget.isDock,
-                        parentFolderId = liveTarget.parentFolderId
-                    )
-                    val updatedTarget = liveTarget.copy(
-                        pageIndex = liveSource.pageIndex,
-                        cellX = liveSource.cellX,
-                        cellY = liveSource.cellY,
-                        isDock = liveSource.isDock,
-                        parentFolderId = liveSource.parentFolderId
-                    )
-                    homeDao.updateItems(listOf(updatedSource, updatedTarget))
+                    val maxDock = snapshot.value.dockIconCount.coerceIn(3, 6)
+                    val dockItems = all.filter { it.isDock }.sortedBy { it.cellX }
+                    if (comesFromFolder && liveTarget.isDock && dockItems.size < maxDock) {
+                        homeDao.updateItem(
+                            liveSource.copy(
+                                isDock = true,
+                                parentFolderId = null,
+                                cellX = dockItems.size,
+                                cellY = 0
+                            )
+                        )
+                        cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
+                    } else {
+                        val safeTargetDestX = if (comesFromFolder) -1 else liveSource.cellX
+                        val safeTargetDestY = if (comesFromFolder) -1 else liveSource.cellY
+                        val updatedSource = liveSource.copy(
+                            pageIndex = liveTarget.pageIndex,
+                            cellX = liveTarget.cellX,
+                            cellY = liveTarget.cellY,
+                            isDock = liveTarget.isDock,
+                            parentFolderId = if (liveTarget.isDock) null else liveTarget.parentFolderId
+                        )
+                        val updatedTarget = liveTarget.copy(
+                            pageIndex = if (comesFromFolder) liveTarget.pageIndex else liveSource.pageIndex,
+                            cellX = safeTargetDestX,
+                            cellY = safeTargetDestY,
+                            isDock = liveSource.isDock,
+                            parentFolderId = null
+                        )
+                        homeDao.updateItems(listOf(updatedSource, updatedTarget))
+                        cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
+                        if (comesFromFolder) {
+                            val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+                            val rows = snapshot.value.gridRows.coerceIn(4, 8)
+                            GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
+                        }
+                    }
                     return@withLock
                 }
 
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
 
-                // Same grid page -> insert & shift intermediate items forward/backward atomically
-                if (liveSource.pageIndex == liveTarget.pageIndex) {
+                // Same grid page (and NOT extracted from inside a folder) -> insert & shift atomically
+                if (!comesFromFolder && liveSource.pageIndex == liveTarget.pageIndex) {
                     val pageMovable = all
                         .filter {
                             !it.isDock &&
@@ -734,23 +759,27 @@ class LauncherViewModel(
                     val slots = pageMovable.map { it.cellX to it.cellY }
                     val srcIdx = pageMovable.indexOfFirst { it.id == liveSource.id }
                     val origTargetIdx = pageMovable.indexOfFirst { it.id == liveTarget.id }
-                    if (srcIdx < 0 || origTargetIdx < 0) return@withLock
+                    if (srcIdx >= 0 && origTargetIdx >= 0) {
+                        val moved = pageMovable.removeAt(srcIdx)
+                        val baseTargetIdx = pageMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
+                        val insertIdx = (if (insertAfter) baseTargetIdx + 1 else baseTargetIdx).coerceIn(0, pageMovable.size)
 
-                    val moved = pageMovable.removeAt(srcIdx)
-                    val baseTargetIdx = pageMovable.indexOfFirst { it.id == liveTarget.id }.coerceAtLeast(0)
-                    val insertIdx = (if (insertAfter) baseTargetIdx + 1 else baseTargetIdx).coerceIn(0, pageMovable.size)
-
-                    pageMovable.add(insertIdx, moved)
-                    val updated = pageMovable.mapIndexed { idx, item ->
-                        val (cx, cy) = slots[idx]
-                        item.copy(cellX = cx, cellY = cy, parentFolderId = if (item.type == "FOLDER") item.parentFolderId else null)
+                        pageMovable.add(insertIdx, moved)
+                        val updated = pageMovable.mapIndexed { idx, item ->
+                            val (cx, cy) = slots[idx]
+                            item.copy(cellX = cx, cellY = cy, parentFolderId = if (item.type == "FOLDER") item.parentFolderId else null)
+                        }
+                        homeDao.updateItems(updated)
+                        return@withLock
                     }
-                    homeDao.updateItems(updated)
-                    return@withLock
                 }
 
-                // Moving across pages: insert onto target page at target's slot and spill any excess onto side pages
+                // Moving across pages OR dragging out of a folder onto any page -> insert at target's slot
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
+                val existingPages = homeDao.getPagesOnce()
+                if (existingPages.none { it.pageIndex == liveTarget.pageIndex }) {
+                    homeDao.insertPage(PageEntity(pageIndex = liveTarget.pageIndex, hidden = false, sortOrder = liveTarget.pageIndex))
+                }
                 val allOnTargetPage = all.filter {
                     !it.isDock &&
                         it.pageIndex == liveTarget.pageIndex &&
@@ -797,6 +826,7 @@ class LauncherViewModel(
                     homeDao.updateItems(updatedOnPage + spilledItem)
                     GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
                 }
+                cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
             }
         }
     }
@@ -806,6 +836,7 @@ class LauncherViewModel(
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
                 val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val oldFolderId = liveSource.parentFolderId
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
                 val (sx, sy) = GridLayoutEngine.itemSpan(liveSource, cols, rows)
@@ -817,14 +848,6 @@ class LauncherViewModel(
                     homeDao.insertPage(PageEntity(pageIndex = targetPage, hidden = false, sortOrder = targetPage))
                 }
 
-                val movedItem = liveSource.copy(
-                    pageIndex = targetPage,
-                    cellX = safeX,
-                    cellY = safeY,
-                    isDock = false,
-                    parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
-                )
-
                 val pageOthers = all.filter {
                     !it.isDock &&
                         it.pageIndex == targetPage &&
@@ -832,14 +855,93 @@ class LauncherViewModel(
                         (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
                 }
 
-                // Resolve any collisions by placing movedItem first so it wins (safeX, safeY) strictly inside cols x rows
-                val resolved = GridLayoutEngine.resolvePageLayoutClamped(listOf(movedItem) + pageOthers, cols, rows)
+                // If target cells hit a widget, pick the closest free slot on targetPage instead of snapping back
+                val hitsWidget = pageOthers.any { w ->
+                    if (w.type != "WIDGET") return@any false
+                    val (wx, wy) = GridLayoutEngine.itemSpan(w, cols, rows)
+                    val xOverlap = safeX < (w.cellX + wx) && (safeX + sx) > w.cellX
+                    val yOverlap = safeY < (w.cellY + wy) && (safeY + sy) > w.cellY
+                    xOverlap && yOverlap
+                }
+
+                val (finalX, finalY) = if (hitsWidget) {
+                    GridLayoutEngine.findNearestFreeSlot(pageOthers, cols, rows, safeX, safeY, sx, sy)
+                        ?: run {
+                            // Page completely full under widgets -> place on next page
+                            var nextPg = targetPage + 1
+                            var foundSlot: Pair<Int, Int>? = null
+                            for (offset in 1..15) {
+                                val cand = targetPage + offset
+                                val onCand = all.filter {
+                                    !it.isDock && it.pageIndex == cand && it.id != liveSource.id &&
+                                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                                }
+                                val fs = GridLayoutEngine.findFirstFreeSlot(onCand, cols, rows, sx, sy)
+                                if (fs != null) {
+                                    nextPg = cand
+                                    foundSlot = fs
+                                    break
+                                }
+                            }
+                            if (existingPages.none { it.pageIndex == nextPg }) {
+                                homeDao.insertPage(PageEntity(pageIndex = nextPg, hidden = false, sortOrder = nextPg))
+                            }
+                            homeDao.updateItem(
+                                liveSource.copy(
+                                    pageIndex = nextPg,
+                                    cellX = foundSlot?.first ?: 0,
+                                    cellY = foundSlot?.second ?: 0,
+                                    isDock = false,
+                                    parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
+                                )
+                            )
+                            cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
+                            return@withLock
+                        }
+                } else {
+                    safeX to safeY
+                }
+
+                val movedItem = liveSource.copy(
+                    pageIndex = targetPage,
+                    cellX = finalX,
+                    cellY = finalY,
+                    spanX = sx,
+                    spanY = sy,
+                    isDock = false,
+                    parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
+                )
+
+                // If moving within the same top-level page onto an occupied 1x1 slot, cleanly let the displaced item take liveSource's old slot
+                val adjustedOthers = if (oldFolderId == null && !liveSource.isDock && liveSource.pageIndex == targetPage && sx == 1 && sy == 1) {
+                    pageOthers.map { other ->
+                        val (ox, oy) = GridLayoutEngine.itemSpan(other, cols, rows)
+                        if (other.type != "WIDGET" && ox == 1 && oy == 1 && other.cellX == finalX && other.cellY == finalY) {
+                            other.copy(cellX = liveSource.cellX, cellY = liveSource.cellY)
+                        } else {
+                            other
+                        }
+                    }
+                } else {
+                    pageOthers
+                }
+
+                // Resolve collisions while giving movedItem strict priority so it NEVER snaps back
+                val resolved = GridLayoutEngine.resolvePageLayoutClamped(
+                    itemsOnPage = listOf(movedItem) + adjustedOthers,
+                    cols = cols,
+                    rows = rows,
+                    priorityItemId = movedItem.id
+                )
                 val updates = mutableListOf<HomeItemEntity>()
                 resolved.placed.forEach { p ->
                     if (p.item.id == movedItem.id) {
                         updates.add(movedItem.copy(cellX = p.cellX, cellY = p.cellY, spanX = p.spanX, spanY = p.spanY))
-                    } else if (p.item.cellX != p.cellX || p.item.cellY != p.cellY) {
-                        updates.add(p.item.copy(cellX = p.cellX, cellY = p.cellY))
+                    } else {
+                        val orig = all.find { it.id == p.item.id } ?: p.item
+                        if (orig.cellX != p.cellX || orig.cellY != p.cellY || orig.pageIndex != targetPage) {
+                            updates.add(p.item.copy(pageIndex = targetPage, cellX = p.cellX, cellY = p.cellY))
+                        }
                     }
                 }
                 resolved.overflow.forEach { ov ->
@@ -850,8 +952,33 @@ class LauncherViewModel(
                 } else {
                     homeDao.updateItem(movedItem)
                 }
+                cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
                 if (resolved.overflow.isNotEmpty()) {
                     GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
+                }
+            }
+        }
+    }
+
+    fun moveItemToDock(source: HomeItemEntity) {
+        if (source.type != "APP" || source.isDock) return
+        viewModelScope.launch(Dispatchers.IO) {
+            layoutMutex.withLock {
+                val all = homeDao.getAllItemsOnce()
+                val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val oldFolderId = liveSource.parentFolderId
+                val maxDock = snapshot.value.dockIconCount.coerceIn(3, 6)
+                val dockItems = all.filter { it.isDock }.sortedBy { it.cellX }
+                if (dockItems.size < maxDock) {
+                    homeDao.updateItem(
+                        liveSource.copy(
+                            isDock = true,
+                            parentFolderId = null,
+                            cellX = dockItems.size,
+                            cellY = 0
+                        )
+                    )
+                    cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
                 }
             }
         }
@@ -862,6 +989,7 @@ class LauncherViewModel(
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
                 val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val oldFolderId = liveSource.parentFolderId
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
                 val (sx, sy) = GridLayoutEngine.itemSpan(liveSource, cols, rows)
@@ -896,6 +1024,7 @@ class LauncherViewModel(
                         parentFolderId = if (liveSource.type == "FOLDER") liveSource.parentFolderId else null
                     )
                 )
+                cleanupEmptyFolderIfNeeded(oldFolderId, liveSource.id, all)
             }
         }
     }
@@ -978,37 +1107,132 @@ class LauncherViewModel(
     }
 
     fun addItemToFolder(item: HomeItemEntity, folderId: Long) {
-        viewModelScope.launch {
+        if (item.type != "APP") return
+        viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
-                homeDao.updateItem(item.copy(parentFolderId = folderId, isDock = false))
+                val all = homeDao.getAllItemsOnce()
+                val live = all.find { it.id == item.id } ?: return@withLock
+                val oldFolderId = live.parentFolderId
+                if (oldFolderId == folderId) return@withLock
+                val folderExists = all.any { it.type == "FOLDER" && it.parentFolderId == folderId }
+                if (!folderExists) return@withLock
+                homeDao.updateItem(live.copy(parentFolderId = folderId, isDock = false))
+                cleanupEmptyFolderIfNeeded(oldFolderId, live.id, all)
+                _openFolderId.value = folderId
             }
         }
     }
 
     fun createFolderFromDrop(source: HomeItemEntity, target: HomeItemEntity) {
         if (source.id == target.id || source.type != "APP" || target.type != "APP") return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
+                val all = homeDao.getAllItemsOnce()
+                val liveSource = all.find { it.id == source.id } ?: return@withLock
+                val liveTarget = all.find { it.id == target.id } ?: return@withLock
+                if (liveTarget.type != "APP" || liveSource.type != "APP") return@withLock
+                val oldSourceFolderId = liveSource.parentFolderId
+
+                val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+                val rows = snapshot.value.gridRows.coerceIn(4, 8)
+                val targetPage = liveTarget.pageIndex.coerceAtLeast(0)
+                val onTargetPage = all.filter {
+                    !it.isDock &&
+                        it.pageIndex == targetPage &&
+                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                }
+                val (resolvedX, resolvedY) = GridLayoutEngine.resolveItemCell(
+                    itemsOnPage = onTargetPage,
+                    targetId = liveTarget.id,
+                    cols = cols,
+                    rows = rows,
+                    fallbackX = liveTarget.cellX,
+                    fallbackY = liveTarget.cellY
+                )
+
                 val folderId = homeDao.insertFolder(
                     FolderEntity(
                         title = "Folder",
-                        pageIndex = target.pageIndex,
-                        cellX = target.cellX,
-                        cellY = target.cellY
+                        pageIndex = targetPage,
+                        cellX = resolvedX,
+                        cellY = resolvedY
+                    )
+                )
+                homeDao.updateItems(
+                    listOf(
+                        liveTarget.copy(parentFolderId = folderId, isDock = false),
+                        liveSource.copy(parentFolderId = folderId, isDock = false)
                     )
                 )
                 homeDao.insertItem(
                     HomeItemEntity(
                         type = "FOLDER",
-                        pageIndex = target.pageIndex,
-                        cellX = target.cellX,
-                        cellY = target.cellY,
+                        pageIndex = targetPage,
+                        cellX = resolvedX,
+                        cellY = resolvedY,
+                        spanX = 1,
+                        spanY = 1,
                         parentFolderId = folderId,
-                        isDock = target.isDock
+                        isDock = false
                     )
                 )
-                homeDao.updateItem(target.copy(parentFolderId = folderId, isDock = false))
-                homeDao.updateItem(source.copy(parentFolderId = folderId, isDock = false))
+                cleanupEmptyFolderIfNeeded(oldSourceFolderId, liveSource.id, all)
+                _openFolderId.value = folderId
+            }
+        }
+    }
+
+    fun createFolderFromSingleItem(target: HomeItemEntity) {
+        if (target.type != "APP") return
+        viewModelScope.launch(Dispatchers.IO) {
+            layoutMutex.withLock {
+                val all = homeDao.getAllItemsOnce()
+                val liveTarget = all.find { it.id == target.id } ?: return@withLock
+                if (liveTarget.type != "APP" || liveTarget.parentFolderId != null) return@withLock
+
+                val cols = snapshot.value.gridColumns.coerceIn(3, 6)
+                val rows = snapshot.value.gridRows.coerceIn(4, 8)
+                val targetPage = liveTarget.pageIndex.coerceAtLeast(0)
+                val onTargetPage = all.filter {
+                    !it.isDock &&
+                        it.pageIndex == targetPage &&
+                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                }
+                val (resolvedX, resolvedY) = if (liveTarget.isDock) {
+                    GridLayoutEngine.findFirstFreeSlot(onTargetPage, cols, rows) ?: (0 to 0)
+                } else {
+                    GridLayoutEngine.resolveItemCell(
+                        itemsOnPage = onTargetPage,
+                        targetId = liveTarget.id,
+                        cols = cols,
+                        rows = rows,
+                        fallbackX = liveTarget.cellX,
+                        fallbackY = liveTarget.cellY
+                    )
+                }
+
+                val folderId = homeDao.insertFolder(
+                    FolderEntity(
+                        title = "Folder",
+                        pageIndex = targetPage,
+                        cellX = resolvedX,
+                        cellY = resolvedY
+                    )
+                )
+                homeDao.updateItem(liveTarget.copy(parentFolderId = folderId, isDock = false))
+                homeDao.insertItem(
+                    HomeItemEntity(
+                        type = "FOLDER",
+                        pageIndex = targetPage,
+                        cellX = resolvedX,
+                        cellY = resolvedY,
+                        spanX = 1,
+                        spanY = 1,
+                        parentFolderId = folderId,
+                        isDock = false
+                    )
+                )
+                _openFolderId.value = folderId
             }
         }
     }
@@ -1037,8 +1261,8 @@ class LauncherViewModel(
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
                 val live = all.find { it.id == folderItem.id } ?: return@withLock
-                val sx = newSpanX.coerceIn(1, cols.coerceAtMost(3))
-                val sy = newSpanY.coerceIn(1, minOf(2, rows))
+                val sx = newSpanX.coerceIn(1, cols)
+                val sy = newSpanY.coerceIn(1, minOf(4, rows))
                 val clampedX = live.cellX.coerceIn(0, (cols - sx).coerceAtLeast(0))
                 val clampedY = live.cellY.coerceIn(0, (rows - sy).coerceAtLeast(0))
                 val resizedFolder = live.copy(
@@ -1053,7 +1277,12 @@ class LauncherViewModel(
                         it.id != live.id &&
                         (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
                 }
-                val resolved = GridLayoutEngine.resolvePageLayoutClamped(listOf(resizedFolder) + pageOthers, cols, rows)
+                val resolved = GridLayoutEngine.resolvePageLayoutClamped(
+                    itemsOnPage = listOf(resizedFolder) + pageOthers,
+                    cols = cols,
+                    rows = rows,
+                    priorityItemId = resizedFolder.id
+                )
                 val updates = mutableListOf<HomeItemEntity>()
                 resolved.placed.forEach { p ->
                     when {
@@ -1093,22 +1322,66 @@ class LauncherViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
+                val liveFolderItem = all.find { it.id == folderItem.id } ?: folderItem
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
-                val children = all.filter { it.parentFolderId == fid && it.id != folderItem.id }
+                val children = all.filter { it.type != "FOLDER" && it.parentFolderId == fid }
+
+                val simulatedPageItems = all.filter {
+                    !it.isDock &&
+                        it.pageIndex == liveFolderItem.pageIndex &&
+                        it.id != liveFolderItem.id &&
+                        (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
+                }.toMutableList()
+
                 val updatedChildren = children.mapIndexed { idx, child ->
-                    child.copy(
-                        parentFolderId = null,
-                        pageIndex = folderItem.pageIndex,
-                        cellX = (folderItem.cellX + idx) % cols,
-                        cellY = folderItem.cellY
-                    )
+                    val slot = if (idx == 0) {
+                        val safeX = liveFolderItem.cellX.coerceIn(0, cols - 1)
+                        val safeY = liveFolderItem.cellY.coerceIn(0, rows - 1)
+                        safeX to safeY
+                    } else {
+                        GridLayoutEngine.findNearestFreeSlot(
+                            itemsOnPage = simulatedPageItems,
+                            cols = cols,
+                            rows = rows,
+                            targetX = liveFolderItem.cellX.coerceIn(0, cols - 1),
+                            targetY = liveFolderItem.cellY.coerceIn(0, rows - 1)
+                        )
+                    }
+                    val placedChild = if (slot != null) {
+                        child.copy(
+                            parentFolderId = null,
+                            isDock = false,
+                            pageIndex = liveFolderItem.pageIndex,
+                            cellX = slot.first,
+                            cellY = slot.second
+                        )
+                    } else {
+                        child.copy(
+                            parentFolderId = null,
+                            isDock = false,
+                            pageIndex = liveFolderItem.pageIndex + 1,
+                            cellX = -1,
+                            cellY = -1
+                        )
+                    }
+                    if (placedChild.pageIndex == liveFolderItem.pageIndex) {
+                        simulatedPageItems.add(placedChild)
+                    }
+                    placedChild
                 }
+
                 if (updatedChildren.isNotEmpty()) {
                     homeDao.updateItems(updatedChildren)
                 }
-                homeDao.deleteItemById(folderItem.id)
+                homeDao.deleteItemById(liveFolderItem.id)
                 homeDao.deleteFolder(fid)
+                if (_openFolderId.value == fid) {
+                    _openFolderId.value = null
+                }
+                if (_resizingFolderItemId.value == liveFolderItem.id) {
+                    _resizingFolderItemId.value = null
+                }
                 GridLayoutEngine.normalizeOverflowToSidePages(homeDao, cols, rows)
             }
         }
@@ -1118,17 +1391,30 @@ class LauncherViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             layoutMutex.withLock {
                 val all = homeDao.getAllItemsOnce()
+                val liveItem = all.find { it.id == item.id } ?: return@withLock
+                val oldFolderId = liveItem.parentFolderId
+                val folderHomeItem = oldFolderId?.let { fid ->
+                    all.find { it.type == "FOLDER" && it.parentFolderId == fid }
+                }
                 val cols = snapshot.value.gridColumns.coerceIn(3, 6)
                 val rows = snapshot.value.gridRows.coerceIn(4, 8)
-                var chosenPage = item.pageIndex.coerceAtLeast(0)
+                val preferredPage = (folderHomeItem?.pageIndex ?: liveItem.pageIndex).coerceAtLeast(0)
+                val anchorX = folderHomeItem?.cellX ?: 0
+                val anchorY = folderHomeItem?.cellY ?: 0
+
+                var chosenPage = preferredPage
                 var slot: Pair<Int, Int>? = null
                 for (offset in 0..15) {
-                    val candidatePage = item.pageIndex.coerceAtLeast(0) + offset
+                    val candidatePage = preferredPage + offset
                     val onPage = all.filter {
                         !it.isDock && it.pageIndex == candidatePage &&
                             (it.type == "FOLDER" || it.type == "WIDGET" || it.parentFolderId == null)
                     }
-                    slot = GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows)
+                    slot = if (offset == 0) {
+                        GridLayoutEngine.findNearestFreeSlot(onPage, cols, rows, anchorX, anchorY)
+                    } else {
+                        GridLayoutEngine.findFirstFreeSlot(onPage, cols, rows)
+                    }
                     if (slot != null) {
                         chosenPage = candidatePage
                         break
@@ -1138,13 +1424,39 @@ class LauncherViewModel(
                     homeDao.insertPage(PageEntity(pageIndex = chosenPage, hidden = false, sortOrder = chosenPage))
                 }
                 homeDao.updateItem(
-                    item.copy(
+                    liveItem.copy(
                         parentFolderId = null,
+                        isDock = false,
                         pageIndex = chosenPage,
                         cellX = slot?.first ?: 0,
                         cellY = slot?.second ?: 0
                     )
                 )
+                cleanupEmptyFolderIfNeeded(oldFolderId, liveItem.id, all)
+            }
+        }
+    }
+
+    private suspend fun cleanupEmptyFolderIfNeeded(
+        oldFolderId: Long?,
+        excludeItemId: Long,
+        allSnapshot: List<HomeItemEntity>
+    ) {
+        if (oldFolderId == null) return
+        val remaining = allSnapshot.any {
+            it.id != excludeItemId && it.type != "FOLDER" && it.parentFolderId == oldFolderId
+        }
+        if (!remaining) {
+            val folderItem = allSnapshot.find { it.type == "FOLDER" && it.parentFolderId == oldFolderId }
+            folderItem?.let {
+                homeDao.deleteItemById(it.id)
+                if (_resizingFolderItemId.value == it.id) {
+                    _resizingFolderItemId.value = null
+                }
+            }
+            homeDao.deleteFolder(oldFolderId)
+            if (_openFolderId.value == oldFolderId) {
+                _openFolderId.value = null
             }
         }
     }

@@ -7,9 +7,13 @@
     <string name="notification_listener_label">Espejo de notificaciones GlassOS</string>
     <string name="shortcut_wallpaper_hub">Centro de Fondos</string>
     <string name="shortcut_settings">Ajustes</string>
+    <string name="overlay_channel_name">Servicio superpuesto Silence iOS</string>
+    <string name="overlay_notification_title">Centro de Control Silence iOS 18</string>
+    <string name="overlay_notification_text">Desliza desde arriba a la derecha para Control</string>
     <string name="nav_home">Inicio</string>
     <string name="nav_wallpapers">Fondos</string>
     <string name="nav_themes">Temas</string>
+    <string name="nav_vault">Bóveda</string>
     <string name="nav_settings">Ajustes</string>
     <string name="nav_studio">Estudio Bloqueo</string>
     <string name="search_apps_hint">Buscar apps, cálculos o web…</string>
@@ -19,4 +23,5 @@
     <string name="onboarding_finish">Iniciar GlassOS 18</string>
     <string name="permission_grant">Conceder</string>
     <string name="permission_granted">Concedido</string>
+    <string name="developed_by_silence">Desarrollado por Silence</string>
 </resources>

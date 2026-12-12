@@ -39,12 +39,16 @@ object GlassIconRenderer {
         val canvas = Canvas(out)
         val isDark = snapshot.isDarkResolved(true)
 
-        val fgBitmap = customForeground ?: extractNormalizedForeground(
-            drawable = rawIcon,
-            size = size,
-            glyphScale = snapshot.iconGlyphScale,
-            legacyBgHandling = if (style == IconStyle.IOS_DARK || isDark) "white_remove" else snapshot.legacyBgHandling
-        )
+        val fgBitmap: Bitmap? = if (style == IconStyle.ORIGINAL) {
+            null
+        } else {
+            customForeground ?: extractNormalizedForeground(
+                drawable = rawIcon,
+                size = size,
+                glyphScale = snapshot.iconGlyphScale,
+                legacyBgHandling = if (style == IconStyle.IOS_DARK || isDark) "white_remove" else snapshot.legacyBgHandling
+            )
+        }
 
         val dominantColor = extractDominantColor(rawIcon, size)
         val vibrantDominant = boostColorVibrance(dominantColor)
@@ -69,9 +73,28 @@ object GlassIconRenderer {
 
         when (style) {
             IconStyle.ORIGINAL -> {
-                val base = rawIcon.toBitmap(size, size, Bitmap.Config.ARGB_8888)
-                drawWithSaturation(canvas, base, size, snapshot.iconSaturation)
-                base.recycle()
+                if (customForeground != null) {
+                    drawBitmapCenterCrop(canvas, customForeground, size, snapshot.iconSaturation)
+                } else if (rawIcon is AdaptiveIconDrawable) {
+                    val safeAdaptive = (rawIcon.mutate() as? AdaptiveIconDrawable) ?: rawIcon
+                    val adaptiveBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    val adaptiveCanvas = Canvas(adaptiveBmp)
+                    val expand = (size * 0.25f).toInt()
+                    safeAdaptive.background?.let { bg ->
+                        bg.setBounds(-expand, -expand, size + expand, size + expand)
+                        bg.draw(adaptiveCanvas)
+                    }
+                    safeAdaptive.foreground?.let { fg ->
+                        fg.setBounds(-expand, -expand, size + expand, size + expand)
+                        fg.draw(adaptiveCanvas)
+                    }
+                    drawWithSaturation(canvas, adaptiveBmp, size, snapshot.iconSaturation)
+                    adaptiveBmp.recycle()
+                } else {
+                    val base = rawIcon.toBitmap(size, size, Bitmap.Config.ARGB_8888)
+                    drawWithSaturation(canvas, base, size, snapshot.iconSaturation)
+                    base.recycle()
+                }
             }
 
             IconStyle.IOS_DARK -> {
@@ -100,9 +123,10 @@ object GlassIconRenderer {
                 canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), auraPaint)
 
                 // High-contrast vivid HD foreground glyph (larger & punchier)
+                val resolvedFg = fgBitmap!!
                 drawGlyphWithPadding(
                     canvas = canvas,
-                    fg = fgBitmap,
+                    fg = resolvedFg,
                     size = size,
                     paddingDp = snapshot.iconPaddingDp.coerceAtMost(5f),
                     saturation = (snapshot.iconSaturation * 1.22f).coerceAtMost(1.85f),
@@ -120,6 +144,7 @@ object GlassIconRenderer {
             }
 
             IconStyle.LIQUID_GLASS -> {
+                val resolvedFg = fgBitmap!!
                 // Translucent colored tile derived from icon dominant hue (darkened seamlessly in Dark Mode)
                 val topCol = if (isDark) {
                     ColorUtils.setAlphaComponent(ColorUtils.blendARGB(vibrantDominant, Color.rgb(16, 18, 26), 0.58f), 232)
@@ -146,11 +171,12 @@ object GlassIconRenderer {
                 canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), glowPaint)
 
                 // Embossed foreground glyph
-                drawGlyphWithPadding(canvas, fgBitmap, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = true)
+                drawGlyphWithPadding(canvas, resolvedFg, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = true)
                 drawGlossAndRim(canvas, maskPath, size, snapshot.iconGloss, snapshot.iconRimLight, snapshot.iconInnerShadow)
             }
 
             IconStyle.FROSTED_TILE -> {
+                val resolvedFg = fgBitmap!!
                 if (backdropSample != null) {
                     val scaledBackdrop = Bitmap.createScaledBitmap(backdropSample, size, size, true)
                     canvas.drawBitmap(scaledBackdrop, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
@@ -159,11 +185,12 @@ object GlassIconRenderer {
                     canvas.drawColor(Color.argb(200, 28, 32, 46))
                 }
                 canvas.drawColor(if (isDark) Color.argb(95, 12, 14, 20) else Color.argb(65, 255, 255, 255))
-                drawGlyphWithPadding(canvas, fgBitmap, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = true)
+                drawGlyphWithPadding(canvas, resolvedFg, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = true)
                 drawGlossAndRim(canvas, maskPath, size, snapshot.iconGloss * 0.8f, snapshot.iconRimLight, snapshot.iconInnerShadow)
             }
 
             IconStyle.TINTED_MONO -> {
+                val resolvedFg = fgBitmap!!
                 val tileBg = if (isDark) Color.argb(235, 16, 17, 22) else Color.argb(230, 242, 244, 250)
                 canvas.drawColor(tileBg)
                 val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -171,13 +198,14 @@ object GlassIconRenderer {
                 }
                 val pad = ((snapshot.iconPaddingDp / 48f) * size).toInt().coerceIn(0, size / 3)
                 val dest = android.graphics.Rect(pad, pad, size - pad, size - pad)
-                canvas.drawBitmap(fgBitmap, null, dest, tintPaint)
+                canvas.drawBitmap(resolvedFg, null, dest, tintPaint)
                 drawGlossAndRim(canvas, maskPath, size, snapshot.iconGloss * 0.65f, snapshot.iconRimLight, snapshot.iconInnerShadow)
             }
 
             IconStyle.OUTLINE_GLASS -> {
+                val resolvedFg = fgBitmap!!
                 canvas.drawColor(if (isDark) Color.argb(85, 10, 12, 18) else Color.argb(36, 255, 255, 255))
-                drawGlyphWithPadding(canvas, fgBitmap, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = false)
+                drawGlyphWithPadding(canvas, resolvedFg, size, snapshot.iconPaddingDp, snapshot.iconSaturation, shadow = false)
                 val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.style = Paint.Style.STROKE
                     strokeWidth = 7f
@@ -194,7 +222,7 @@ object GlassIconRenderer {
 
         canvas.restoreToCount(layer)
         if (customForeground == null) {
-            fgBitmap.recycle()
+            fgBitmap?.recycle()
         }
         return out
     }
@@ -216,7 +244,7 @@ object GlassIconRenderer {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val safeScale = glyphScale.coerceIn(0.55f, 1.05f)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable && drawable.foreground != null) {
+        if (drawable is AdaptiveIconDrawable && drawable.foreground != null) {
             val fg = drawable.foreground
             val inset = ((1f - safeScale) * size * 0.5f).toInt()
             // AdaptiveIconDrawable foreground uses 108dp canvas with 72dp safe zone

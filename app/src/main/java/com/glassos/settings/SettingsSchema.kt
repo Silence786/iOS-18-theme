@@ -401,14 +401,35 @@ object SettingsSchema {
         ),
 
         // C. ICONS
+        SettingItem.Toggle(
+            key = "dark_icons_toggle",
+            category = SettingsCategory.ICONS,
+            title = "Dark Icons (iOS 18)",
+            subtitle = "On for dark iOS 18 icons, off for original mobile icons",
+            keywords = "dark black white original mobile icons toggle",
+            getter = { it.iconStyle == IconStyle.IOS_DARK || it.useBuiltInIosDarkPack },
+            setter = { s, enabled ->
+                if (enabled) {
+                    s.copy(iconStyle = IconStyle.IOS_DARK, useBuiltInIosDarkPack = true)
+                } else {
+                    s.copy(iconStyle = IconStyle.ORIGINAL, useBuiltInIosDarkPack = false)
+                }
+            }
+        ),
         SettingItem.Choice(
             key = "icon_style",
             category = SettingsCategory.ICONS,
             title = "Icon Glass Style",
-            keywords = "icon style liquid frosted tinted outline",
+            keywords = "icon style liquid frosted tinted outline original dark",
             options = IconStyle.entries.map { it.name to it.label },
             getter = { it.iconStyle.name },
-            setter = { s, v -> s.copy(iconStyle = IconStyle.valueOf(v)) }
+            setter = { s, v ->
+                val chosen = IconStyle.valueOf(v)
+                s.copy(
+                    iconStyle = chosen,
+                    useBuiltInIosDarkPack = (chosen == IconStyle.IOS_DARK)
+                )
+            }
         ),
         SettingItem.Choice(
             key = "icon_shape",

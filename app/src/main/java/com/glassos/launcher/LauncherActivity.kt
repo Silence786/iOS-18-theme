@@ -395,6 +395,7 @@ class LauncherActivity : AppCompatActivity() {
                             onReorderOrMoveItem = viewModel::reorderOrMoveItem,
                             onMoveItemToPageEnd = viewModel::moveItemToPageEnd,
                             onMoveItemToCell = viewModel::moveItemToCell,
+                            onMoveItemToDock = viewModel::moveItemToDock,
                             onAddAppFromLibraryToHome = viewModel::addAppFromLibraryToHome,
                             onApplyGridPreset = { cols, rows ->
                                 val safeCols = cols.coerceIn(3, 6)
@@ -404,6 +405,7 @@ class LauncherActivity : AppCompatActivity() {
                             },
                             onAddToFolder = viewModel::addItemToFolder,
                             onCreateFolder = viewModel::createFolderFromDrop,
+                            onCreateSingleFolder = viewModel::createFolderFromSingleItem,
                             onUpdateAppearance = c.settingsStore::update,
                             onSetSearchOpen = viewModel::setSearchOpen,
                             onSetWidgetGalleryOpen = { open ->
@@ -547,6 +549,10 @@ class LauncherActivity : AppCompatActivity() {
                                 },
                                 onEnterEditMode = {
                                     viewModel.setEditMode(true)
+                                    viewModel.setQuickActionItem(null)
+                                },
+                                onCreateSingleFolder = {
+                                    viewModel.createFolderFromSingleItem(qaItem)
                                     viewModel.setQuickActionItem(null)
                                 },
                                 onOpenCustomize = {

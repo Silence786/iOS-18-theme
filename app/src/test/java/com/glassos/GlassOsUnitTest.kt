@@ -527,4 +527,141 @@ class GlassOsUnitTest {
         assertEquals(com.glassos.vault.SpeedDialAction.WHATSAPP, decoded[0].action)
         assertEquals("04235551234", decoded[1].sanitizedDigits)
     }
+
+    @Test
+    fun priorityItemWinsCornerDropWithoutSnappingBack() {
+        val existingFolder = HomeItemEntity(
+            id = 5L,
+            type = "FOLDER",
+            pageIndex = 0,
+            cellX = 3,
+            cellY = 5,
+            spanX = 1,
+            spanY = 1,
+            parentFolderId = 99L
+        )
+        val movedApp = HomeItemEntity(
+            id = 42L,
+            type = "APP",
+            packageName = "com.example.corner",
+            pageIndex = 0,
+            cellX = 3,
+            cellY = 5
+        )
+        val result = GridLayoutEngine.resolvePageLayoutClamped(
+            itemsOnPage = listOf(existingFolder, movedApp),
+            cols = 4,
+            rows = 6,
+            priorityItemId = movedApp.id
+        )
+        val placedMoved = result.placed.first { it.item.id == movedApp.id }
+        assertEquals(3, placedMoved.cellX)
+        assertEquals(5, placedMoved.cellY)
+    }
+
+    @Test
+    fun folderSpansSupportHorizontalAndVerticalExpansion() {
+        val spans = listOf(
+            2 to 1,
+            3 to 1,
+            4 to 1,
+            1 to 2,
+            1 to 3,
+            1 to 4,
+            2 to 2
+        )
+        spans.forEach { (sx, sy) ->
+            val folder = HomeItemEntity(id = 10L, type = "FOLDER", spanX = sx, spanY = sy)
+            val resolved = GridLayoutEngine.itemSpan(folder, cols = 4, rows = 6)
+            assertEquals(sx to sy, resolved)
+        }
+    }
+
+    @Test
+    fun folderSpawnResolveItemCellHandlesValidAndCollidedCells() {
+        val blocker = HomeItemEntity(id = 1L, type = "WIDGET", pageIndex = 0, cellX = 0, cellY = 0, spanX = 2, spanY = 2)
+        val unplacedTarget = HomeItemEntity(id = 2L, type = "APP", packageName = "com.example.a", pageIndex = 0, cellX = -1, cellY = -1)
+        val cornerTarget = HomeItemEntity(id = 3L, type = "APP", packageName = "com.example.b", pageIndex = 0, cellX = 3, cellY = 5)
+
+        val resolvedUnplaced = GridLayoutEngine.resolveItemCell(
+            itemsOnPage = listOf(blocker, unplacedTarget, cornerTarget),
+            targetId = unplacedTarget.id,
+            cols = 4,
+            rows = 6,
+            fallbackX = unplacedTarget.cellX,
+            fallbackY = unplacedTarget.cellY
+        )
+        assertEquals(2 to 0, resolvedUnplaced)
+
+        val resolvedCorner = GridLayoutEngine.resolveItemCell(
+            itemsOnPage = listOf(blocker, unplacedTarget, cornerTarget),
+            targetId = cornerTarget.id,
+            cols = 4,
+            rows = 6
+        )
+        assertEquals(3 to 5, resolvedCorner)
+    }
+
+    @Test
+    fun defaultOriginalMobileIconsAndDarkIconsToggleWorkAsExpected() {
+        val defaults = ThemeSnapshot()
+        assertEquals(IconStyle.ORIGINAL, defaults.iconStyle)
+        assertFalse(defaults.useBuiltInIosDarkPack)
+        assertEquals(1.0f, defaults.iconSizeScale, 0.001f)
+
+        val toggle = com.glassos.settings.SettingsSchema.allItems
+            .filterIsInstance<com.glassos.settings.SettingItem.Toggle>()
+            .first { it.key == "dark_icons_toggle" }
+
+        assertFalse(toggle.getter(defaults))
+
+        val darkState = toggle.setter(defaults, true)
+        assertTrue(toggle.getter(darkState))
+        assertEquals(IconStyle.IOS_DARK, darkState.iconStyle)
+        assertTrue(darkState.useBuiltInIosDarkPack)
+
+        val backToLight = toggle.setter(darkState, false)
+        assertFalse(toggle.getter(backToLight))
+        assertEquals(IconStyle.ORIGINAL, backToLight.iconStyle)
+        assertFalse(backToLight.useBuiltInIosDarkPack)
+    }
+
+    @Test
+    fun luminousLiquidGlassDefaultsAndCrossPageFolderExtractionWork() {
+        val defaults = ThemeSnapshot()
+        assertEquals(com.glassos.glass.ThemeMode.LIGHT, defaults.themeMode)
+        assertEquals(GlassPreset.LIQUID, defaults.glassPreset)
+        assertTrue(defaults.tintOpacity <= 0.20f)
+        assertTrue(defaults.specularRimIntensity >= 0.95f)
+
+        val existingOnPage2 = HomeItemEntity(
+            id = 50L,
+            type = "APP",
+            packageName = "com.existing.page2",
+            pageIndex = 1,
+            cellX = 2,
+            cellY = 3
+        )
+        val extractedFromFolder = HomeItemEntity(
+            id = 51L,
+            type = "APP",
+            packageName = "com.extracted.app",
+            pageIndex = 1,
+            cellX = 2,
+            cellY = 3,
+            parentFolderId = null
+        )
+        val resolved = GridLayoutEngine.resolvePageLayoutClamped(
+            itemsOnPage = listOf(extractedFromFolder, existingOnPage2),
+            cols = 4,
+            rows = 6,
+            priorityItemId = extractedFromFolder.id
+        )
+        val placedExtracted = resolved.placed.first { it.item.id == extractedFromFolder.id }
+        val displacedExisting = resolved.placed.first { it.item.id == existingOnPage2.id }
+        assertEquals(2, placedExtracted.cellX)
+        assertEquals(3, placedExtracted.cellY)
+        assertNull(placedExtracted.item.parentFolderId)
+        assertNotEquals(2 to 3, displacedExisting.cellX to displacedExisting.cellY)
+    }
 }

@@ -7,9 +7,13 @@
     <string name="notification_listener_label">Cermin Notifikasi GlassOS</string>
     <string name="shortcut_wallpaper_hub">Pusat Wallpaper</string>
     <string name="shortcut_settings">Pengaturan</string>
+    <string name="overlay_channel_name">Layanan Overlay Silence iOS</string>
+    <string name="overlay_notification_title">Pusat Kontrol Silence iOS 18</string>
+    <string name="overlay_notification_text">Usap dari kanan atas untuk Pusat Kontrol</string>
     <string name="nav_home">Peluncur</string>
     <string name="nav_wallpapers">Wallpaper</string>
     <string name="nav_themes">Tema</string>
+    <string name="nav_vault">Brankas</string>
     <string name="nav_settings">Pengaturan</string>
     <string name="nav_studio">Studio Kunci</string>
     <string name="search_apps_hint">Cari aplikasi, hitungan, atau web…</string>
@@ -19,4 +23,5 @@
     <string name="onboarding_finish">Mulai GlassOS 18</string>
     <string name="permission_grant">Izinkan</string>
     <string name="permission_granted">Diizinkan</string>
+    <string name="developed_by_silence">Dikembangkan oleh Silence</string>
 </resources>

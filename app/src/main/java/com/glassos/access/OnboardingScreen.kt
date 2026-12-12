@@ -507,7 +507,7 @@ fun OnboardingScreen(
                                     }
                                     Text("Icon Style", color = Color.White, style = textStyles.headline)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(IconStyle.IOS_DARK, IconStyle.LIQUID_GLASS, IconStyle.FROSTED_TILE, IconStyle.TINTED_MONO).forEach { st ->
+                                        listOf(IconStyle.ORIGINAL, IconStyle.IOS_DARK, IconStyle.LIQUID_GLASS, IconStyle.FROSTED_TILE).forEach { st ->
                                             val active = snapshot.iconStyle == st
                                             Box(
                                                 modifier = Modifier
@@ -518,7 +518,14 @@ fun OnboardingScreen(
                                                         tintLevel = if (active) GlassTintLevel.THICK else GlassTintLevel.ULTRA_THIN,
                                                         accentTint = if (active) accent else null
                                                     )
-                                                    .clickable { settingsStore.update { it.copy(iconStyle = st) } }
+                                                    .clickable {
+                                                        settingsStore.update {
+                                                            it.copy(
+                                                                iconStyle = st,
+                                                                useBuiltInIosDarkPack = (st == IconStyle.IOS_DARK)
+                                                            )
+                                                        }
+                                                    }
                                                     .padding(10.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {

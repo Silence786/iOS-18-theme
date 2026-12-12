@@ -23,7 +23,8 @@ object PresetThemes {
                 blurRadiusDp = 34f,
                 tintOpacity = 0.34f,
                 refractionStrength = 0.45f,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.ORIGINAL,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -39,7 +40,8 @@ object PresetThemes {
                 blurRadiusDp = 30f,
                 tintOpacity = 0.24f,
                 refractionStrength = 0.72f,
-                iconStyle = IconStyle.IOS_DARK
+                iconStyle = IconStyle.IOS_DARK,
+                useBuiltInIosDarkPack = true
             )
         ),
         GlassThemeItem(
@@ -56,7 +58,8 @@ object PresetThemes {
                 tintOpacity = 0.42f,
                 specularRimIntensity = 0.88f,
                 refractionStrength = 0.78f,
-                iconStyle = IconStyle.FROSTED_TILE
+                iconStyle = IconStyle.FROSTED_TILE,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -74,7 +77,8 @@ object PresetThemes {
                 saturationBoost = 1.7f,
                 refractionStrength = 0.85f,
                 chromaticAberration = 0.012f,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.LIQUID_GLASS,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -91,7 +95,8 @@ object PresetThemes {
                 tintOpacity = 0.25f,
                 refractionStrength = 0.70f,
                 fontChoice = FontChoice.OUTFIT,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.LIQUID_GLASS,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -107,7 +112,8 @@ object PresetThemes {
                 blurRadiusDp = 36f,
                 tintOpacity = 0.28f,
                 saturationBoost = 0.7f,
-                iconStyle = IconStyle.TINTED_MONO
+                iconStyle = IconStyle.TINTED_MONO,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -123,7 +129,8 @@ object PresetThemes {
                 blurRadiusDp = 44f,
                 tintOpacity = 0.36f,
                 fontChoice = FontChoice.OUTFIT,
-                iconStyle = IconStyle.FROSTED_TILE
+                iconStyle = IconStyle.FROSTED_TILE,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -142,7 +149,8 @@ object PresetThemes {
                 specularRimIntensity = 0.95f,
                 refractionStrength = 0.90f,
                 chromaticAberration = 0.015f,
-                iconStyle = IconStyle.OUTLINE_GLASS
+                iconStyle = IconStyle.OUTLINE_GLASS,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -157,7 +165,8 @@ object PresetThemes {
                 glassPreset = GlassPreset.TINTED,
                 blurRadiusDp = 30f,
                 tintOpacity = 0.26f,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.LIQUID_GLASS,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -173,7 +182,8 @@ object PresetThemes {
                 blurRadiusDp = 24f,
                 tintOpacity = 0.16f,
                 refractionStrength = 0.80f,
-                iconStyle = IconStyle.LIQUID_GLASS
+                iconStyle = IconStyle.LIQUID_GLASS,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -189,7 +199,8 @@ object PresetThemes {
                 blurRadiusDp = 32f,
                 tintOpacity = 0.28f,
                 appAnimStyle = AppAnimStyle.GLASS_MORPH,
-                iconStyle = IconStyle.TINTED_MONO
+                iconStyle = IconStyle.TINTED_MONO,
+                useBuiltInIosDarkPack = false
             )
         ),
         GlassThemeItem(
@@ -205,7 +216,8 @@ object PresetThemes {
                 blurRadiusDp = 46f,
                 tintOpacity = 0.45f,
                 iconShape = IconShape.SQUIRCLE,
-                iconStyle = IconStyle.IOS_DARK
+                iconStyle = IconStyle.IOS_DARK,
+                useBuiltInIosDarkPack = true
             )
         )
     )

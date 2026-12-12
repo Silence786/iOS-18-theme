@@ -74,7 +74,7 @@ class IconEngine(
             snapshot.effectiveAccentColor().value.toString(),
             snapshot.selectedIconPack,
             snapshot.legacyBgHandling,
-            "hd288_v3",
+            "hd288_v4",
             overrideHash
         ).joinToString("_").hashCode()
         return "${packageName}_$styleHash"
@@ -150,7 +150,7 @@ class IconEngine(
             override?.customPath.isNullOrBlank() &&
             styleOverride == null &&
             snapshot.selectedIconPack.isBlank() &&
-            (effectiveStyle == IconStyle.IOS_DARK || effectiveStyle == IconStyle.LIQUID_GLASS)
+            effectiveStyle == IconStyle.IOS_DARK
         ) {
             Ios18DarkIconPack.renderIfMatched(
                 packageName = packageName,

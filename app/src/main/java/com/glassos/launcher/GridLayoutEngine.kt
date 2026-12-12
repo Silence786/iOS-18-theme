@@ -36,7 +36,7 @@ object GridLayoutEngine {
         val safeRows = rows.coerceIn(4, 8)
         return when (item.type) {
             "WIDGET" -> item.spanX.coerceIn(1, safeCols) to item.spanY.coerceIn(1, safeRows)
-            "FOLDER" -> item.spanX.coerceIn(1, safeCols) to item.spanY.coerceIn(1, minOf(2, safeRows))
+            "FOLDER" -> item.spanX.coerceIn(1, safeCols) to item.spanY.coerceIn(1, minOf(4, safeRows))
             else -> 1 to 1
         }
     }
@@ -54,7 +54,8 @@ object GridLayoutEngine {
     fun resolvePageLayoutClamped(
         itemsOnPage: List<HomeItemEntity>,
         cols: Int,
-        rows: Int
+        rows: Int,
+        priorityItemId: Long? = null
     ): OverflowLayoutResult {
         if (itemsOnPage.isEmpty()) return OverflowLayoutResult(emptyList(), emptyList())
         val safeCols = cols.coerceIn(3, 6)
@@ -79,14 +80,15 @@ object GridLayoutEngine {
             }
         }
 
-        // Widgets first, then folders, then apps, preserving saved order
+        // Widgets first, then explicit priority moved/resized item, then folders, then apps
         val prioritized = itemsOnPage.sortedWith(
             compareBy<HomeItemEntity>(
                 {
-                    when (it.type) {
-                        "WIDGET" -> 0
-                        "FOLDER" -> 1
-                        else -> 2
+                    when {
+                        it.type == "WIDGET" -> 0
+                        priorityItemId != null && it.id == priorityItemId -> 1
+                        it.type == "FOLDER" -> 2
+                        else -> 3
                     }
                 },
                 { it.cellY },
@@ -144,6 +146,24 @@ object GridLayoutEngine {
         rows: Int
     ): List<PlacedGridItem> = resolvePageLayoutClamped(itemsOnPage, cols, rows).placed
 
+    fun resolveItemCell(
+        itemsOnPage: List<HomeItemEntity>,
+        targetId: Long,
+        cols: Int,
+        rows: Int,
+        fallbackX: Int = 0,
+        fallbackY: Int = 0
+    ): Pair<Int, Int> {
+        val safeCols = cols.coerceIn(3, 6)
+        val safeRows = rows.coerceIn(4, 8)
+        val placed = resolvePageLayout(itemsOnPage, safeCols, safeRows).find { it.item.id == targetId }
+        return if (placed != null) {
+            placed.cellX to placed.cellY
+        } else {
+            fallbackX.coerceIn(0, safeCols - 1) to fallbackY.coerceIn(0, safeRows - 1)
+        }
+    }
+
     fun findFirstFreeSlot(
         itemsOnPage: List<HomeItemEntity>,
         cols: Int,
@@ -180,6 +200,54 @@ object GridLayoutEngine {
             }
         }
         return null
+    }
+
+    fun findNearestFreeSlot(
+        itemsOnPage: List<HomeItemEntity>,
+        cols: Int,
+        rows: Int,
+        targetX: Int,
+        targetY: Int,
+        spanX: Int = 1,
+        spanY: Int = 1
+    ): Pair<Int, Int>? {
+        val safeCols = cols.coerceIn(3, 6)
+        val safeRows = rows.coerceIn(4, 8)
+        val sx = spanX.coerceIn(1, safeCols)
+        val sy = spanY.coerceIn(1, safeRows)
+        val placed = resolvePageLayout(itemsOnPage, safeCols, safeRows)
+        val occupied = Array(safeRows) { BooleanArray(safeCols) }
+        for (p in placed) {
+            for (y in p.cellY until (p.cellY + p.spanY).coerceAtMost(safeRows)) {
+                for (x in p.cellX until (p.cellX + p.spanX).coerceAtMost(safeCols)) {
+                    occupied[y][x] = true
+                }
+            }
+        }
+        var best: Pair<Int, Int>? = null
+        var bestDist = Int.MAX_VALUE
+        for (y in 0..(safeRows - sy)) {
+            for (x in 0..(safeCols - sx)) {
+                var ok = true
+                for (dy in 0 until sy) {
+                    for (dx in 0 until sx) {
+                        if (occupied[y + dy][x + dx]) {
+                            ok = false
+                            break
+                        }
+                    }
+                    if (!ok) break
+                }
+                if (ok) {
+                    val dist = kotlin.math.abs(x - targetX) + kotlin.math.abs(y - targetY)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        best = x to y
+                    }
+                }
+            }
+        }
+        return best
     }
 
     /**

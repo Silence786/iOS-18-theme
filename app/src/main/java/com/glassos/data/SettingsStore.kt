@@ -145,15 +145,45 @@ class SettingsStore(private val context: Context) {
             _hasVaultPin.value = !encryptedPrefs.getString("vault_pin_hash", "").isNullOrBlank()
             _lockVaultItself.value = encryptedPrefs.getBoolean("vault_lock_self", true)
             context.glassDataStore.data.collect { prefs ->
+                val savedVersion = prefs[KEY_SCHEMA_VERSION] ?: 1
                 val raw = prefs[KEY_SNAPSHOT]
                 if (!raw.isNullOrBlank()) {
                     try {
                         val decoded = json.decodeFromString<ThemeSnapshot>(raw)
-                        bootPrefs.edit().putBoolean("onboarding_completed", decoded.onboardingCompleted).apply()
-                        _snapshot.value = decoded
-                        ThemeBus.publish(decoded)
+                        var migrated = decoded
+                        if (savedVersion < 2) {
+                            migrated = migrated.copy(
+                                iconStyle = com.glassos.glass.IconStyle.ORIGINAL,
+                                useBuiltInIosDarkPack = false,
+                                iconSizeScale = 1.0f,
+                                iconSaturation = 1.02f
+                            )
+                        }
+                        if (savedVersion < 3) {
+                            migrated = migrated.copy(
+                                themeMode = com.glassos.glass.ThemeMode.LIGHT,
+                                glassPreset = com.glassos.glass.GlassPreset.LIQUID,
+                                tintOpacity = 0.16f,
+                                specularRimIntensity = 1.0f,
+                                refractionStrength = 0.80f,
+                                widgetCornerRadiusDp = 26f
+                            )
+                        }
+                        bootPrefs.edit().putBoolean("onboarding_completed", migrated.onboardingCompleted).apply()
+                        _snapshot.value = migrated
+                        ThemeBus.publish(migrated)
+                        if (savedVersion < 3) {
+                            context.glassDataStore.edit { editPrefs ->
+                                editPrefs[KEY_SCHEMA_VERSION] = 3
+                                editPrefs[KEY_SNAPSHOT] = json.encodeToString(migrated)
+                            }
+                        }
                     } catch (t: Throwable) {
                         Logger.e("SettingsStore", "Failed decoding snapshot, keeping current", t)
+                    }
+                } else if (savedVersion < 3) {
+                    context.glassDataStore.edit { editPrefs ->
+                        editPrefs[KEY_SCHEMA_VERSION] = 3
                     }
                 }
                 prefs[KEY_RECENT_SEARCHES]?.let { csv ->
@@ -188,7 +218,7 @@ class SettingsStore(private val context: Context) {
         ThemeBus.publish(next)
         scope.launch {
             context.glassDataStore.edit { prefs ->
-                prefs[KEY_SCHEMA_VERSION] = 1
+                prefs[KEY_SCHEMA_VERSION] = 3
                 prefs[KEY_SNAPSHOT] = json.encodeToString(next)
             }
         }
@@ -200,7 +230,7 @@ class SettingsStore(private val context: Context) {
         ThemeBus.publish(newSnapshot)
         scope.launch {
             context.glassDataStore.edit { prefs ->
-                prefs[KEY_SCHEMA_VERSION] = 1
+                prefs[KEY_SCHEMA_VERSION] = 3
                 prefs[KEY_SNAPSHOT] = json.encodeToString(newSnapshot)
             }
         }

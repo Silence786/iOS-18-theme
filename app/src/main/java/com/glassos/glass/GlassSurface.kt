@@ -125,6 +125,8 @@ fun Modifier.liquidGlass(
 
     val quality by (engine?.qualityManager?.effectiveQuality?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(EffectiveQuality.HIGH) })
+    val tilt by (engine?.tilt?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(Offset.Zero) })
 
     val scaledRadius = cornerRadius * snapshot.cornerScale
     val shape: Shape = RoundedCornerShape(scaledRadius)
@@ -132,47 +134,52 @@ fun Modifier.liquidGlass(
 
     val resolvedTintColor = when {
         isSolidFallback -> if (isDark) Color(0xFF0D0E13) else Color(0xFF1D1E25)
-        preset == GlassPreset.DARK_SMOKE -> Color(0xFF06070A)
+        preset == GlassPreset.DARK_SMOKE -> Color(0xFF07090F)
         preset == GlassPreset.TINTED -> accentTint ?: snapshot.effectiveAccentColor()
-        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFF101218) else Color(0xFF21232B)
-        else -> if (isDark) Color(0xFF0E1016) else Color(0xFF1B1D24)
+        preset == GlassPreset.CLEAR_GLASS -> if (isDark) Color(0xFFEAF2FF) else Color.White
+        preset == GlassPreset.FROSTED -> if (isDark) Color(0xFF1C2230) else Color.White
+        else -> if (isDark) Color(0xFF161A26) else Color.White
     }
 
     val effectiveAlpha = when {
         isSolidFallback -> 0.96f
-        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.68f + 0.24f).coerceIn(0.28f, 0.56f)
-        preset == GlassPreset.FROSTED -> (snapshot.tintOpacity * 1.35f + tintLevel.tintAlpha * 0.62f).coerceIn(0.48f, 0.86f)
-        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.45f + 0.36f).coerceIn(0.58f, 0.90f)
-        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 1.15f + 0.24f).coerceIn(0.36f, 0.74f)
-        else -> ((snapshot.tintOpacity + tintLevel.tintAlpha) * 0.72f + 0.20f).coerceIn(0.38f, 0.86f)
+        preset == GlassPreset.CLEAR_GLASS -> (snapshot.tintOpacity * 0.45f + tintLevel.tintAlpha * 0.16f).coerceIn(0.08f, 0.24f)
+        preset == GlassPreset.FROSTED -> if (isDark) (snapshot.tintOpacity * 1.15f + tintLevel.tintAlpha * 0.48f).coerceIn(0.32f, 0.72f) else (snapshot.tintOpacity * 0.65f + tintLevel.tintAlpha * 0.34f).coerceIn(0.18f, 0.44f)
+        preset == GlassPreset.DARK_SMOKE -> (snapshot.tintOpacity * 1.30f + 0.30f).coerceIn(0.46f, 0.84f)
+        preset == GlassPreset.TINTED -> (snapshot.tintOpacity * 0.95f + 0.16f).coerceIn(0.22f, 0.58f)
+        else -> if (isDark) ((snapshot.tintOpacity + tintLevel.tintAlpha * 0.55f) * 0.52f).coerceIn(0.18f, 0.52f)
+        else (snapshot.tintOpacity * 0.58f + tintLevel.tintAlpha * 0.22f).coerceIn(0.11f, 0.30f)
     } * if (snapshot.increaseContrast) 1.25f else 1f
 
-    val rimWidthDp = (snapshot.rimThicknessDp * if (snapshot.increaseContrast) 1.4f else 1f).dp
-    val rimAlpha = if (isSolidFallback) 0.30f else snapshot.specularRimIntensity.coerceIn(0f, 1f)
+    val rimWidthDp = (snapshot.rimThicknessDp * if (snapshot.increaseContrast) 1.35f else 1f).dp
+    val rimAlpha = if (isSolidFallback) 0.34f else snapshot.specularRimIntensity.coerceIn(0f, 1.15f)
 
     val outerShadowElevation = if (snapshot.outerShadowStrength > 0.02f && quality != EffectiveQuality.BATTERY) {
-        (snapshot.outerShadowStrength * 12f).dp
+        (snapshot.outerShadowStrength * 10f).dp
     } else 0.dp
 
-    val topGlossAlpha = if (isSolidFallback) 0.08f else (0.18f * snapshot.specularRimIntensity).coerceIn(0.06f, 0.28f)
-    val baseAlpha = effectiveAlpha.coerceIn(0.24f, 0.94f)
+    val topGlossAlpha = if (isSolidFallback) 0.08f else (0.26f * snapshot.specularRimIntensity).coerceIn(0.08f, 0.36f)
+    val baseAlpha = effectiveAlpha.coerceIn(0.08f, 0.94f)
+    val tiltShiftX = if (snapshot.tiltSheenEnabled) tilt.x * snapshot.tiltSheenSensitivity * 0.24f else 0f
+    val tiltShiftY = if (snapshot.tiltSheenEnabled) tilt.y * snapshot.tiltSheenSensitivity * 0.24f else 0f
 
-    // Note: Background blur is handled by BlurredBackdropLayer / Window blurBehind so
-    // Modifier.liquidGlass renders crisp specular frost & refraction rims at 120fps without AGSL noise overhead.
+    // Luminous crystal Liquid Glass: preserves full live wallpaper translucency underneath while rendering
+    // optical catchlights, curved inner refraction, and bright specular bevel rims at 120fps.
     this
         .shadow(
             elevation = outerShadowElevation,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = 0.26f * snapshot.outerShadowStrength),
-            spotColor = Color.Black.copy(alpha = 0.32f * snapshot.outerShadowStrength)
+            ambientColor = Color.Black.copy(alpha = 0.20f * snapshot.outerShadowStrength),
+            spotColor = Color.Black.copy(alpha = 0.26f * snapshot.outerShadowStrength)
         )
         .clip(shape)
         .background(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    resolvedTintColor.copy(alpha = (baseAlpha * 0.92f).coerceIn(0.22f, 0.94f))
+                    resolvedTintColor.copy(alpha = (baseAlpha * 1.08f).coerceIn(0.08f, 0.94f))
                         .compositeOverHighlight(topGlossAlpha),
-                    resolvedTintColor.copy(alpha = (baseAlpha + 0.07f).coerceIn(0.24f, 0.95f))
+                    resolvedTintColor.copy(alpha = (baseAlpha * 0.72f).coerceIn(0.06f, 0.92f)),
+                    resolvedTintColor.copy(alpha = (baseAlpha * 0.96f).coerceIn(0.08f, 0.95f))
                 )
             )
         )
@@ -182,16 +189,35 @@ fun Modifier.liquidGlass(
             val h = this.size.height.coerceAtLeast(1f)
 
             if (!isSolidFallback) {
-                // Crisp Liquid Glass upper edge catchlight
-                if (preset == GlassPreset.LIQUID || preset == GlassPreset.CLEAR_GLASS) {
+                // Subtle cool backing contrast for THICK overlays in light mode without muddying the crystal look
+                if (!isDark && tintLevel == GlassTintLevel.THICK) {
+                    drawRect(color = Color(0xFF0C101B).copy(alpha = 0.16f))
+                }
+
+                // Optical top-to-diagonal Liquid Glass lens catchlight (responds smoothly to tilt)
+                if (preset == GlassPreset.LIQUID || preset == GlassPreset.CLEAR_GLASS || preset == GlassPreset.FROSTED) {
+                    val sheenStart = Offset(w * (0.05f + tiltShiftX).coerceIn(-0.2f, 0.6f), h * (0.0f + tiltShiftY).coerceIn(-0.2f, 0.4f))
+                    val sheenEnd = Offset(w * (0.85f + tiltShiftX).coerceIn(0.4f, 1.2f), h * 0.58f)
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (0.26f * rimAlpha).coerceIn(0f, 0.34f)),
+                                Color.White.copy(alpha = (0.08f * rimAlpha).coerceIn(0f, 0.14f)),
+                                Color.Transparent
+                            ),
+                            start = sheenStart,
+                            end = sheenEnd
+                        )
+                    )
+                    // Bottom edge internal bounce refraction
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.14f * snapshot.specularRimIntensity),
-                                Color.Transparent
+                                Color.Transparent,
+                                Color.White.copy(alpha = (0.14f * rimAlpha).coerceIn(0f, 0.22f))
                             ),
-                            startY = 0f,
-                            endY = h * 0.42f
+                            startY = h * 0.72f,
+                            endY = h
                         )
                     )
                 }
@@ -200,7 +226,7 @@ fun Modifier.liquidGlass(
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                accentTint.copy(alpha = 0.24f),
+                                accentTint.copy(alpha = 0.22f),
                                 accentTint.copy(alpha = 0.08f)
                             )
                         )
@@ -210,15 +236,15 @@ fun Modifier.liquidGlass(
 
             drawContent()
 
-            // Specular Liquid Glass rim border
+            // Vivid double-highlight Liquid Glass specular bevel rim
             if (rimWidthDp > 0.dp) {
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = (0.74f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.20f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.08f * rimAlpha).coerceIn(0f, 1f)),
-                            Color.White.copy(alpha = (0.36f * rimAlpha).coerceIn(0f, 1f))
+                            Color.White.copy(alpha = (0.94f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.34f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.22f * rimAlpha).coerceIn(0f, 1f)),
+                            Color.White.copy(alpha = (0.72f * rimAlpha).coerceIn(0f, 1f))
                         ),
                         start = Offset.Zero,
                         end = Offset(w, h)

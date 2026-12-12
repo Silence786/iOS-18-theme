@@ -7,9 +7,13 @@
     <string name="notification_listener_label">گلاس او ایس نوٹیفکیشن آئینہ</string>
     <string name="shortcut_wallpaper_hub">وال پیپر حب</string>
     <string name="shortcut_settings">سیٹنگز</string>
+    <string name="overlay_channel_name">Silence iOS اوورلے سروس</string>
+    <string name="overlay_notification_title">Silence iOS 18 کنٹرول سینٹر</string>
+    <string name="overlay_notification_text">کنٹرول سینٹر کے لیے اوپر دائیں جانب سے سوائپ کریں</string>
     <string name="nav_home">لانچر</string>
     <string name="nav_wallpapers">وال پیپرز</string>
     <string name="nav_themes">تھیمز</string>
+    <string name="nav_vault">والٹ</string>
     <string name="nav_settings">سیٹنگز</string>
     <string name="nav_studio">لاک اسٹوڈیو</string>
     <string name="search_apps_hint">ایپس، حساب یا ویب تلاش کریں…</string>
@@ -19,4 +23,5 @@
     <string name="onboarding_finish">شروع کریں</string>
     <string name="permission_grant">اجازت دیں</string>
     <string name="permission_granted">اجازت دی گئی</string>
+    <string name="developed_by_silence">Silence کی جانب سے تیار کردہ</string>
 </resources>

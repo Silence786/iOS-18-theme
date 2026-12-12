@@ -7,9 +7,13 @@
     <string name="notification_listener_label">GlassOS Bildirim Yansıtıcı</string>
     <string name="shortcut_wallpaper_hub">Duvar Kağıdı Merkezi</string>
     <string name="shortcut_settings">Ayarlar</string>
+    <string name="overlay_channel_name">Silence iOS Katman Hizmeti</string>
+    <string name="overlay_notification_title">Silence iOS 18 Denetim Merkezi</string>
+    <string name="overlay_notification_text">Denetim Merkezi için sağ üstten kaydırın</string>
     <string name="nav_home">Başlatıcı</string>
     <string name="nav_wallpapers">Duvar Kağıtları</string>
     <string name="nav_themes">Temalar</string>
+    <string name="nav_vault">Kasa</string>
     <string name="nav_settings">Ayarlar</string>
     <string name="nav_studio">Kilit Stüdyosu</string>
     <string name="search_apps_hint">Uygulama, hesap veya web ara…</string>
@@ -19,4 +23,5 @@
     <string name="onboarding_finish">GlassOS 18 Başlat</string>
     <string name="permission_grant">İzin Ver</string>
     <string name="permission_granted">Verildi</string>
+    <string name="developed_by_silence">Silence tarafından geliştirildi</string>
 </resources>

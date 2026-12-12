@@ -77,7 +77,7 @@ fun Dock(
         dockItems.take(snapshot.dockIconCount.coerceIn(3, 6))
     }
     val appsByPkg = remember(installedApps) { installedApps.associateBy { it.packageName } }
-    val scaleMultiplier = snapshot.iconSizeScale.coerceIn(0.85f, 1.30f)
+    val scaleMultiplier = snapshot.iconSizeScale.coerceIn(0.72f, 1.30f)
     val targetIconDp = (58f * scaleMultiplier).coerceAtMost(66f).dp
     val computedDockHeight = (snapshot.dockHeightDp.coerceAtLeast(if (scaleMultiplier > 1.12f) 90f else 84f)).dp
 
@@ -94,7 +94,7 @@ fun Dock(
                 .height(computedDockHeight)
                 .liquidGlass(
                     cornerRadius = GlassRadii.dock,
-                    tintLevel = GlassTintLevel.THICK,
+                    tintLevel = GlassTintLevel.THIN,
                     useLiveBlur = false
                 )
                 .padding(horizontal = 14.dp),

@@ -7,9 +7,13 @@
     <string name="notification_listener_label">ग्लासओएस नोटिफिकेशन मिरर</string>
     <string name="shortcut_wallpaper_hub">वॉलपेपर हब</string>
     <string name="shortcut_settings">सेटिंग्स</string>
+    <string name="overlay_channel_name">Silence iOS ओवरले सेवा</string>
+    <string name="overlay_notification_title">Silence iOS 18 कंट्रोल सेंटर</string>
+    <string name="overlay_notification_text">कंट्रोल सेंटर के लिए ऊपर दाईं ओर से स्वाइप करें</string>
     <string name="nav_home">लॉन्चर</string>
     <string name="nav_wallpapers">वॉलपेपर</string>
     <string name="nav_themes">थीम्स</string>
+    <string name="nav_vault">वॉल्ट</string>
     <string name="nav_settings">सेटिंग्स</string>
     <string name="nav_studio">लॉक स्टूडियो</string>
     <string name="search_apps_hint">ऐप्स, गणना या वेब खोजें…</string>
@@ -19,4 +23,5 @@
     <string name="onboarding_finish">GlassOS 18 शुरू करें</string>
     <string name="permission_grant">अनुमति दें</string>
     <string name="permission_granted">अनुमति प्राप्त</string>
+    <string name="developed_by_silence">Silence द्वारा विकसित</string>
 </resources>

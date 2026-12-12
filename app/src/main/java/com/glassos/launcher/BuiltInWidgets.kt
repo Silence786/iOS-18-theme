@@ -138,7 +138,7 @@ fun GlassBuiltInWidget(
         modifier = modifier
             .liquidGlass(
                 cornerRadius = radius,
-                tintLevel = if (isWeather) GlassTintLevel.ULTRA_THIN else GlassTintLevel.REGULAR,
+                tintLevel = if (isWeather) GlassTintLevel.ULTRA_THIN else GlassTintLevel.THIN,
                 useLiveBlur = false
             )
             .let { if (isWeather) it else it.padding(14.dp) }
@@ -164,9 +164,8 @@ fun GlassBuiltInWidget(
 
 @Composable
 fun ClockGlassWidget() {
-    val snapshot = LocalThemeSnapshot.current
+    val context = LocalContext.current
     val textStyles = LocalGlassTextStyles.current
-    val isDark = LocalIsDarkTheme.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
@@ -176,142 +175,184 @@ fun ClockGlassWidget() {
         }
     }
 
+    val is24Hour = remember(context) { android.text.format.DateFormat.is24HourFormat(context) }
     val cal = remember(nowMillis) {
         Calendar.getInstance().apply { timeInMillis = nowMillis }
     }
-    val timeStr = remember(cal.get(Calendar.MINUTE), cal.get(Calendar.HOUR_OF_DAY)) {
-        SimpleDateFormat("hh:mm", Locale.getDefault()).format(cal.time)
+    val timeStr = remember(cal.get(Calendar.MINUTE), cal.get(Calendar.HOUR_OF_DAY), is24Hour) {
+        SimpleDateFormat(if (is24Hour) "HH:mm" else "hh:mm", Locale.getDefault()).format(cal.time)
     }
-    val amPm = remember(cal.get(Calendar.AM_PM)) {
-        SimpleDateFormat("a", Locale.getDefault()).format(cal.time).uppercase()
+    val amPm = remember(cal.get(Calendar.AM_PM), is24Hour) {
+        if (is24Hour) "" else SimpleDateFormat("a", Locale.getDefault()).format(cal.time).uppercase()
     }
     val dateStr = remember(cal.get(Calendar.DAY_OF_YEAR)) {
-        SimpleDateFormat("EEE · MMM d", Locale.getDefault()).format(cal.time).uppercase()
+        SimpleDateFormat("EEEE, d/M", Locale.getDefault()).format(cal.time)
+    }
+    val crispShadow = remember {
+        androidx.compose.ui.graphics.Shadow(
+            color = Color.Black.copy(alpha = 0.34f),
+            offset = Offset(0f, 2f),
+            blurRadius = 6f
+        )
     }
 
-    Column(
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = dateStr,
-                    color = Color(0xFFFF9F0A),
-                    style = textStyles.caption2.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
-                    maxLines = 1
-                )
-                Spacer(Modifier.height(2.dp))
+        val showAnalogDial = maxWidth >= 190.dp
+        if (showAnalogDial) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = timeStr,
+                            color = Color.White,
+                            fontFamily = GlassFonts.resolve(FontChoice.IOS_ROUNDED),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 36.sp,
+                            letterSpacing = (-0.8).sp,
+                            style = androidx.compose.ui.text.TextStyle(shadow = crispShadow),
+                            maxLines = 1
+                        )
+                        if (amPm.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = amPm,
+                                color = Color.White.copy(alpha = 0.85f),
+                                style = textStyles.caption2.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    shadow = crispShadow
+                                ),
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = dateStr,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = textStyles.subhead.copy(
+                            fontWeight = FontWeight.Medium,
+                            shadow = crispShadow
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Pure translucent Crystal Glass Analog Dial (lets swirling wallpaper show cleanly behind hands)
+                Canvas(modifier = Modifier.size(66.dp)) {
+                    val r = size.minDimension / 2f
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        ),
+                        radius = r
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.56f),
+                        radius = r,
+                        style = Stroke(width = 1.6f)
+                    )
+
+                    for (i in 0 until 12) {
+                        val deg = i * 30.0 - 90.0
+                        val rad = Math.toRadians(deg)
+                        val isCardinal = i % 3 == 0
+                        val innerR = r * if (isCardinal) 0.72f else 0.80f
+                        val outerR = r * 0.90f
+                        drawLine(
+                            color = Color.White.copy(alpha = if (isCardinal) 0.96f else 0.55f),
+                            start = Offset(cx + (innerR * cos(rad)).toFloat(), cy + (innerR * sin(rad)).toFloat()),
+                            end = Offset(cx + (outerR * cos(rad)).toFloat(), cy + (outerR * sin(rad)).toFloat()),
+                            strokeWidth = if (isCardinal) 2.5f else 1.4f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    val secFloat = cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f
+                    val minFloat = cal.get(Calendar.MINUTE) + secFloat / 60f
+                    val hrFloat = (cal.get(Calendar.HOUR) + minFloat / 60f)
+
+                    val hrRad = Math.toRadians((hrFloat * 30f - 90f).toDouble())
+                    val minRad = Math.toRadians((minFloat * 6f - 90f).toDouble())
+                    val secRad = Math.toRadians((secFloat * 6f - 90f).toDouble())
+
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(cx, cy),
+                        end = Offset(cx + (r * 0.48f * cos(hrRad)).toFloat(), cy + (r * 0.48f * sin(hrRad)).toFloat()),
+                        strokeWidth = 4.2f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(cx, cy),
+                        end = Offset(cx + (r * 0.74f * cos(minRad)).toFloat(), cy + (r * 0.74f * sin(minRad)).toFloat()),
+                        strokeWidth = 3.0f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color(0xFFFF9F0A),
+                        start = Offset(cx - (r * 0.16f * cos(secRad)).toFloat(), cy - (r * 0.16f * sin(secRad)).toFloat()),
+                        end = Offset(cx + (r * 0.82f * cos(secRad)).toFloat(), cy + (r * 0.82f * sin(secRad)).toFloat()),
+                        strokeWidth = 1.6f,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = Color(0xFFFF9F0A), radius = 3.2f, center = Offset(cx, cy))
+                    drawCircle(color = Color.White, radius = 1.4f, center = Offset(cx, cy))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = timeStr,
                         color = Color.White,
                         fontFamily = GlassFonts.resolve(FontChoice.IOS_ROUNDED),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 26.sp,
+                        fontSize = 38.sp,
+                        letterSpacing = (-1.0).sp,
+                        style = androidx.compose.ui.text.TextStyle(shadow = crispShadow),
                         maxLines = 1
                     )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = amPm,
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = textStyles.caption2.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
-            }
-
-            // Authentic iPhone iOS 18 Analog Dial with sweeping amber second hand
-            Canvas(modifier = Modifier.size(62.dp)) {
-                val r = size.minDimension / 2f
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-
-                // Dial circle
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            if (isDark) Color(0xFF1E2028) else Color(0x33FFFFFF),
-                            if (isDark) Color(0xFF0E0F14) else Color(0x18FFFFFF)
+                    if (amPm.isNotEmpty()) {
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = amPm,
+                            color = Color.White.copy(alpha = 0.86f),
+                            style = textStyles.caption2.copy(fontWeight = FontWeight.SemiBold, shadow = crispShadow),
+                            modifier = Modifier.padding(bottom = 7.dp)
                         )
-                    ),
-                    radius = r
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.16f),
-                    radius = r,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f)
-                )
-
-                // 12 iOS hour tick marks
-                for (i in 0 until 12) {
-                    val deg = i * 30.0 - 90.0
-                    val rad = Math.toRadians(deg)
-                    val isCardinal = i % 3 == 0
-                    val innerR = r * if (isCardinal) 0.72f else 0.80f
-                    val outerR = r * 0.90f
-                    drawLine(
-                        color = Color.White.copy(alpha = if (isCardinal) 0.92f else 0.45f),
-                        start = Offset(cx + (innerR * cos(rad)).toFloat(), cy + (innerR * sin(rad)).toFloat()),
-                        end = Offset(cx + (outerR * cos(rad)).toFloat(), cy + (outerR * sin(rad)).toFloat()),
-                        strokeWidth = if (isCardinal) 2.5f else 1.4f,
-                        cap = StrokeCap.Round
-                    )
+                    }
                 }
-
-                val secFloat = cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f
-                val minFloat = cal.get(Calendar.MINUTE) + secFloat / 60f
-                val hrFloat = (cal.get(Calendar.HOUR) + minFloat / 60f)
-
-                val hrRad = Math.toRadians((hrFloat * 30f - 90f).toDouble())
-                val minRad = Math.toRadians((minFloat * 6f - 90f).toDouble())
-                val secRad = Math.toRadians((secFloat * 6f - 90f).toDouble())
-
-                // Hour hand
-                drawLine(
-                    color = Color.White,
-                    start = Offset(cx, cy),
-                    end = Offset(cx + (r * 0.48f * cos(hrRad)).toFloat(), cy + (r * 0.48f * sin(hrRad)).toFloat()),
-                    strokeWidth = 4.2f,
-                    cap = StrokeCap.Round
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = dateStr,
+                    color = Color.White.copy(alpha = 0.94f),
+                    style = textStyles.subhead.copy(fontWeight = FontWeight.Medium, shadow = crispShadow),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                // Minute hand
-                drawLine(
-                    color = Color.White,
-                    start = Offset(cx, cy),
-                    end = Offset(cx + (r * 0.74f * cos(minRad)).toFloat(), cy + (r * 0.74f * sin(minRad)).toFloat()),
-                    strokeWidth = 3.0f,
-                    cap = StrokeCap.Round
-                )
-                // Signature iOS sweeping orange second hand + tail
-                drawLine(
-                    color = Color(0xFFFF9F0A),
-                    start = Offset(cx - (r * 0.16f * cos(secRad)).toFloat(), cy - (r * 0.16f * sin(secRad)).toFloat()),
-                    end = Offset(cx + (r * 0.82f * cos(secRad)).toFloat(), cy + (r * 0.82f * sin(secRad)).toFloat()),
-                    strokeWidth = 1.6f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(color = Color(0xFFFF9F0A), radius = 3.2f, center = Offset(cx, cy))
-                drawCircle(color = Color(0xFF101116), radius = 1.4f, center = Offset(cx, cy))
             }
-        }
-
-        // Bottom iOS status bar strip inside Clock widget
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Local Time", color = Color.White.copy(alpha = 0.82f), style = textStyles.caption2)
-            Text("Today · +0h", color = Color(0xFFFF9F0A), style = textStyles.caption2.copy(fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -1014,7 +1055,12 @@ private fun QuickWidgetTileButton(
             .height(50.dp)
             .glassPressScale(0.93f)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) activeColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f))
+            .background(if (active) activeColor.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.16f))
+            .border(
+                width = 0.8.dp,
+                color = if (active) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.34f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .clickable(onClick = onClick)
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
